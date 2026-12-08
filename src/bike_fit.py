@@ -34,7 +34,9 @@ Saddle-height methods (all heights converted to BB -> top of saddle):
   angle of 140-150 deg, which is the knee-extension target the video already uses
   (Ferrer-Roca V., Roig A., Galilea P., Garcia-Lopez J., "Influence of saddle height on lower limb
   kinematics in well-trained cyclists: static vs. dynamic evaluation in bike fitting",
-  J Strength Cond Res 2012;26(11):3025-3029; ISBS 2011 proceedings version, Portuguese J Sport Sci
+  J Strength Cond Res 2012;26(11):3025-3029; the static/dynamic mapping, the 30-40 deg band and the
+  regression below were read in the ISBS 2011 proceedings version, "Static versus dynamic evaluation
+  in bike fitting: influence of saddle height on lower limb kinematics", Portuguese J Sport Sci
   11(Suppl 2):227-230).
 * Ferrer-Roca regression: SH(cm, pedal axle to saddle top) = 22.1 + 0.896 x inseam(cm)
   - 0.15 x knee flexion(deg), fitted on 23 elite male road cyclists (R^2 = 0.937). Evaluated at the
@@ -57,7 +59,9 @@ Crank length:
   Chidley, Briley, Outram, "The impact of minor crank length adjustments on lower body cycling
   kinematics", Sports Biomech 2025, doi:10.1080/14763141.2025.2511755).
 * Inseam rule of thumb: 21-21.6% of inseam (K. Palm's 0.216 x inseam, used by L. Zinn): a fitter
-  convention, shown only as a cross-check next to 20% of leg length (leg = LEG_PER_INSEAM x inseam).
+  convention, shown only as a cross-check next to 20% of leg length. We take leg = LEG_PER_INSEAM x
+  inseam (thigh + shank); Martin & Spirduso's own leg-length measure isn't stated in the sources we
+  could read, so treat the lower bound as approximate.
 * We suggest shorter cranks only when the closed hip angle or the knee bend at the top of the stroke
   is out of range, or the rider reports front-of-hip pain, and never longer cranks. The size comes
   from `crank_simulation`, which re-poses the measured leg on a shorter crank (saddle raised by the
@@ -336,12 +340,13 @@ def crank_advice(res, sim=None):
     kf = metrics.get('knee_flex') or None
     ke = metrics.get('knee_ext') or None
     reasons, need = [], {}
-    if hc is not None and 'hip_closed' in ranges and hc < ranges['hip_closed'][0]:
+    # Same margins as the plan's own hip and knee items, so a sub-degree shortfall never means new cranks
+    if hc is not None and 'hip_closed' in ranges and hc < ranges['hip_closed'][0] - 2:
         lo, hi = ranges['hip_closed']
         reasons.append(f"your hip closes to {hc:.0f}° at the top of the stroke (target {lo:g}–{hi:g}°)")
         need['hip_closed'] = lo
     ke_ok = ke is not None and 'knee_ext' in ranges and ranges['knee_ext'][0] - 3 <= ke <= ranges['knee_ext'][1] + 3
-    if kf is not None and 'knee_flex' in ranges and kf < ranges['knee_flex'][0] and ke_ok:
+    if kf is not None and 'knee_flex' in ranges and kf < ranges['knee_flex'][0] - 3 and ke_ok:
         lo, hi = ranges['knee_flex']
         reasons.append(f"your knee closes to {kf:.0f}° at the top (target {lo:g}–{hi:g}°) with saddle height "
                        "about right")
@@ -412,9 +417,16 @@ def leg_check(biomech, inseam_cm):
     if not inseam_cm or not bio.get('thigh_mm') or not bio.get('shank_mm'):
         return None
     leg = bio['thigh_mm'] + bio['shank_mm']
-    if str(bio.get('scale_source') or '').startswith('inseam'):
-        return {'status': 'scaled', 'leg_mm': round(leg, 0),
-                'text': f"Millimetres are scaled from your {inseam_cm:g} cm inseam."}
+    src = str(bio.get('scale_source') or '')
+    if src.startswith('inseam'):
+        # 'inseam (84 cm)': the scale was set at analysis time; an inseam edited since needs checking
+        try:
+            used = float(src.split('(')[1].split()[0])
+        except (IndexError, ValueError):
+            used = None
+        if used is not None and abs(used - inseam_cm) < 0.05:
+            return {'status': 'scaled', 'leg_mm': round(leg, 0),
+                    'text': f"Millimetres are scaled from your {inseam_cm:g} cm inseam."}
     expect = LEG_PER_INSEAM * inseam_cm * 10
     ratio = leg / expect
     ok = abs(ratio - 1) <= LEG_CHECK_TOL

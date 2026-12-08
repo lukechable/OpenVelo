@@ -446,6 +446,12 @@ export function createIntake({ config, onChange }) {
       save();
       return answers;
     },
+    /** Drop one answer so it's asked again next time (e.g. saddle height after a fit). */
+    forget(id) {
+      if (!(id in answers)) return;
+      delete answers[id];
+      save();
+    },
     get answers() { return answers; },
   };
 }

@@ -205,7 +205,7 @@ Each discipline has published dynamic-fit ranges (table below). These shift with
 - **Front-of-knee pain:** favour the upper end of knee extension.
 - **Back-of-knee pain:** cap over-extension (−3° at the top of the range).
 - **Neck, shoulder or hand pain:** shorter reach and a slightly higher front end.
-- **Front-of-hip pain:** hip target +3° (a closed hip at the top of the stroke pinches the front of the hip).
+- **Front-of-hip pain:** no target shift; it lets OpenVelo suggest shorter cranks (see [crank length](#saddle-height-inseam-and-crank-length)).
 
 Each angle is graded **In range**, **Close** (within 3°) or **Adjust**. The fit score is a weighted share in range: knee extension ×3, hip ×2, shoulder ×1.5, knee bend and torso ×1, elbow ×0.5, with partial credit for "Close".
 
@@ -241,14 +241,14 @@ Angles tell you which way to move; your bike's measurements turn that into a num
 | --- | --- | --- |
 | LeMond | 0.883 × inseam | LeMond & Gordis, *Greg LeMond's Complete Book of Bicycling* (1987) |
 | Hamley & Thomas | 1.09 × inseam − crank (106–109% band) | Hamley & Thomas, *J Physiol* 1967;191:55P; band from Gregor & Broker 1991 |
-| Ferrer-Roca regression | (22.1 + 0.896·inseam − 0.15·knee flexion) cm − crank, at 30–40° | Ferrer-Roca et al., *J Strength Cond Res* 2012;26(11):3025–3029 |
+| Ferrer-Roca regression | (22.1 + 0.896·inseam − 0.15·knee flexion) cm − crank, at 30–40° | Ferrer-Roca et al., *J Strength Cond Res* 2012;26(11):3025–3029; regression from the ISBS 2011 proceedings version (*Portuguese J Sport Sci* 11 Suppl 2:227–230) |
 | Holmes (knee angle) | 25–35° knee flexion at bottom dead centre (static) | Holmes, Pruitt & Whalen, *Clin Sports Med* 1994;13(1):187–203 |
 
 The Holmes method is what the video measures, but while riding: lateral pelvic tilt adds about 5–6° of knee flexion over the static goniometer value, so 25–35° static corresponds to about 30–40° dynamic (Ferrer-Roca et al. 2012). That is the same 140–150° knee-extension target OpenVelo already uses. **The video takes precedence.** The inseam formulas are a sanity band: 109% of inseam put the knee outside 25–35° in 73% of riders (Peveler & Green, *J Strength Cond Res* 2011;25(3):629–633), 106–109% didn't guarantee 30–40° while riding (Ferrer-Roca 2012), and a systematic review calls these methods "not well established", recommending the knee-angle method instead (Bini, Hume & Croft, *Sports Med* 2011;41(6):463–476). Formulas also ignore shoe, cleat, pedal and saddle differences. The card flags a current height more than 10 mm outside the formula band, and a gap of more than 60 mm (usually a measuring mistake).
 
 **Leg-length cross-check.** When the scale didn't come from your inseam, the video's thigh + shank is compared with 1.02 × inseam; more than ±12% off suggests a wrong height or inseam, or a camera that isn't side-on.
 
-**Crank length.** Crank length barely changes power: in Martin & Spirduso (*Eur J Appl Physiol* 2001;84:413–418), maximal power varied under 4% from 120 to 220 mm, and 170 mm cranks were at most ~0.5% below the optimum (~20% of leg length, or 41% of tibia length). Small reductions lower hip and knee flexion with no loss of power (Reynolds et al., *Sports Biomech* 2025, doi:10.1080/14763141.2025.2511755). So OpenVelo suggests **shorter** cranks only for a clear reason: the closed hip angle or the knee bend at the top of the stroke is below its target, or you report front-of-hip pain. It never suggests longer cranks. The inseam rules of thumb (20% of leg length ≈ 0.204 × inseam, to Palm/Zinn's 0.216 × inseam) are shown as a cross-check only.
+**Crank length.** Crank length barely changes power: in Martin & Spirduso (*Eur J Appl Physiol* 2001;84:413–418), maximal power varied under 4% from 120 to 220 mm, and 170 mm cranks were at most ~0.5% below the optimum (~20% of leg length, or 41% of tibia length). Small reductions lower hip and knee flexion with no loss of power (Reynolds et al., *Sports Biomech* 2025, doi:10.1080/14763141.2025.2511755). So OpenVelo suggests **shorter** cranks only for a clear reason: the closed hip angle or the knee bend at the top of the stroke is below its target, or you report front-of-hip pain. It never suggests longer cranks. The rules of thumb are shown as a cross-check only: 20% of leg length, applied here to thigh + shank ≈ 1.02 × inseam (≈ 0.204 × inseam; Martin & Spirduso's own leg-length measure may differ), up to Palm/Zinn's 0.216 × inseam, a fitter convention rather than a tested finding.
 
 The **crank length simulator** re-poses your measured leg on each shorter crank:
 

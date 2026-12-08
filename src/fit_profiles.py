@@ -167,10 +167,6 @@ def personalize(profile_key, flexibility="average", pains=()):
         shift("hip_closed", 3, 3)
         shift("torso", 3, 3)
         notes.append("Lower-back pain: hip and torso targets opened by 3°.")
-    if "hip" in pains:
-        shift("hip_closed", 3, 3)
-        notes.append("Front-of-hip pain: hip angle target opened by 3° (a closed hip at the top of the stroke "
-                     "pinches the front of the hip).")
     if "neck_shoulders" in pains or "hands" in pains:
         shift("shoulder", 0, -5)
         shift("torso", 2, 2)

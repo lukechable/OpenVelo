@@ -494,6 +494,9 @@ def test_leg_length_cross_check():
     assert ok['status'] == 'ok' and abs(ok['ratio'] - 857 / (1.02 * 840)) < 1e-3
     assert bf.leg_check(dict(bio, thigh_mm=560.0, shank_mm=520.0), 84)['status'] == 'warn'
     assert bf.leg_check(dict(bio, scale_source='inseam (84 cm)'), 84)['status'] == 'scaled'
+    # Inseam edited after an inseam-scaled analysis: cross-check against the new value, suggest re-analysing
+    edited = bf.leg_check(dict(bio, scale_source='inseam (84 cm)'), 100)
+    assert edited['status'] == 'warn' and 'Re-analyse' in edited['text']
     assert bf.leg_check(bio, None) is None
 
 
@@ -521,7 +524,10 @@ def test_crank_advice_is_cautious():
     ok = bf.crank_advice(_bike_res(knee_ext=145, inseam=72, hip_closed=55), sim)
     assert ok['status'] == 'ok' and ok['suggest_mm'] is None and 'longer than the inseam' in ok['guide_note']
     # Closed hip in a TT position: the smallest change that reaches the target
-    res = _bike_res(knee_ext=145, profile='tri_tt', hip_closed=38.5)
+    # A sub-degree shortfall isn't a reason to buy cranks (same margins as the plan's hip/knee items)
+    near = bf.crank_advice(_bike_res(knee_ext=145, profile='tri_tt', hip_closed=39.5, knee_flex=63.0), sim)
+    assert near['status'] == 'ok' and near['suggest_mm'] is None
+    res = _bike_res(knee_ext=145, profile='tri_tt', hip_closed=37.0)
     adv = bf.crank_advice(res, [dict(r, hip_closed=r['hip_closed'] - 9) for r in sim])
     assert adv['status'] == 'consider' and adv['suggest_mm'] == 162.5 and adv['enough'] is True  # 40 deg reached
     assert 'Raise the saddle by the same 10 mm' in adv['summary']
@@ -578,6 +584,10 @@ def test_video_job_uses_inseam_scale_and_stores_bike(tmp_path, monkeypatch):
     assert res['bike_fit']['target_saddle_mm'] is not None
     assert res['bike_fit']['leg_check']['status'] == 'scaled'
     json.dumps(res['bike_fit'], allow_nan=False)
+    # Rescoring with a different inseam keeps the analysis-time scale but no longer claims it's from the new one
+    engine.set_measurements(res, 90)
+    engine.score_result(res, res['profile'])
+    assert res['bike_fit']['leg_check']['status'] != 'scaled' and 'Re-analyse' in res['bike_fit']['leg_check']['text']
 
 
 def _session_client(monkeypatch, tmp_path):

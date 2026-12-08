@@ -340,6 +340,9 @@ async function submitFit(e) {
     const { job_id } = await upload("/api/jobs", form, (f) => setProgress(f * 0.05, `Uploading · ${Math.round(f * 100)}%`, "upload"));
     setFile(null);
     $("#in-file").value = ""; // so picking the same file again still fires "change"
+    // Riders usually move the saddle before the next fit, so ask for its height again then
+    store.set("saddle_height", "");
+    app.intake.forget("saddle_height");
     // Don't pull the rider back if they left during the upload; the fit still lands in My fits
     if (parseHash().view === "analyzing") location.replace(`#/analyzing/${job_id}`);
     else toast("Upload finished. Your fit will appear in My fits when the analysis is done.");
