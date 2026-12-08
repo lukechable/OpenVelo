@@ -35,6 +35,7 @@ OpenVelo is an independent open-source project and is not affiliated with MyVelo
 - **More measurements.** Ankle angle and heel drop at 3 o'clock and at the bottom of the stroke, neck angle against your back, wrist bend, hip sway, stroke-to-stroke cadence variation, crank-speed smoothness, and a consistency check that shows whether your knee, hip, torso or back changed over the clip. They're informational: none of them changes your score. See [More measurements](#11-more-measurements-informational).
 - **Back & posture charts.** Hip and shoulder vertical displacement, a back roundness map, the average back shape of every pedal stroke, and stroke timing (average, fastest, slowest). Click a chart to jump the video there. All of it is in the PDF too.
 - **Analysis video export.** One click on **Export video** renders a side-by-side MP4: your ride with skeleton, back contour and pedal box, next to a live panel that fills in as you pedal (displacement, roundness map, back shape per stroke, stroke timing and a per-stroke back verdict). Ready to share or send to a coach.
+- **Front-view analysis.** Film from in front of (or behind) the bike to see knee tracking, left/right symmetry, pelvic rock and tilt, and sway, with a classic knee-trace chart. See [Front-view analysis](#front-view-analysis).
 - **History and comparison.** Every fit is saved, so you can compare before and after each adjustment. Export any fit as a PDF.
 - **Polished, accessible UI.** Light and dark themes, [Phosphor](https://phosphoricons.com) icons (the free icon set built into Framer), an animated logo for loading states, keyboard shortcuts, and a layout that works down to phone width.
 - **Private and offline.** No account, no API key and no cloud service. Video and results stay on your computer.
@@ -278,6 +279,64 @@ The report then shows:
 
 Back roundness needs the MediaPipe engine (RTMPose has no segmentation). Baggy clothing can add a little curve, so ride in a fitted jersey.
 
+## Front-view analysis
+
+A professional fit always adds a view from in front of (or behind) the rider, because a side view can't see how the knees track toward the top tube, whether the pelvis rocks or sits lower on one side, or how the upper body sways. In step 3 of a new fit, choose **Front view** (form field `view=front`; `side` is the default). The analysis lives in [`src/frontal.py`](src/frontal.py) and uses the same pose engines.
+
+### Filming guide
+
+| Do | Why |
+| --- | --- |
+| Put the camera on the rider's centre line, directly in front of (or behind) the bike, lined up with the top tube | Left and right legs are then mirror images, so they can be compared |
+| 2–3 m away, lens at knee to hip height; landscape or portrait both work | Hips, both knees and both feet stay in frame |
+| Keep the camera level | A tilted camera reads as a tilted pelvis (OpenVelo warns when hips and shoulders tilt the same way) |
+| Shorts or tight leggings, bright even light, 20–30 s on a trainer | The tracker needs to see the knees through the whole stroke |
+| Film from the front for knee tracking, from behind for the pelvis | A rear view shows pelvic drop and side-to-side shift best |
+| Enter your height | Converts distances to millimetres (otherwise they are % of hip width) |
+
+The live camera check switches its checks for a front view (camera square to the rider, both knees and feet in frame, knees rising and falling in turn).
+
+### Method
+
+1. **Leg identity.** Pose models label limbs anatomically. The clip-wide majority of the model's own hip labels decides whether the camera is in front (the rider's left hip is on the image right) or behind. After that, any frame where a left/right pair is in the wrong image order is swapped back: the legs can't cross each other in a frontal view. Each knee is labelled L/R on the video overlay so you can check.
+2. **Cleaning.** The side view's cleaning steps: confidence gate, Hampel filter, gap fill up to 0.2 s, light Savitzky–Golay smoothing.
+3. **Pedalling phase without a crank circle.** For each leg, the Hilbert phase of knee height (after removing slow drift) gives a phase that advances once per stroke. Knee height is then fitted against that phase and the curve's highest point is moved to 0°, so **0° = top dead centre (knee highest)** and 180° = bottom. Cadence and stroke counts come from the unwrapped phase, and a check confirms the two legs run about 180° apart.
+4. **Knee offset from the hip–ankle line.** In every frame, the horizontal distance from the knee to the straight line from hip to ankle, at the knee's height. The sign is **+ inward (toward the top tube)** and − outward. Measuring from this line cancels upper-body sway and a camera that is slightly off-centre.
+5. **Harmonic models.** As in the side view, every signal is fitted over phase with a 4-harmonic Fourier series (Huber IRLS), so frame noise isn't counted as movement. The 95% range on knee travel comes from a bootstrap over whole strokes.
+6. **Scale.** With rider height, shank (knee–ankle) length is 0.246 × height (Winter, 2009). The shank's 95th-percentile image length serves as its unforeshortened length. Without a height, distances are reported as % of the hip-keypoint width. Millimetre values are approximate (perspective, keypoint placement).
+
+### Metrics
+
+| Metric | Definition | Grading |
+| --- | --- | --- |
+| **Left − right knee travel** and in/out differences at TDC, 3 o'clock and BDC | Difference between the legs' fitted values | Reported when ≥ 10 mm. Informational; the report leads with these |
+| Knee lateral travel (per leg) | Peak-to-peak of the fitted knee offset over the stroke | **Not graded**: 2–8 cm is the natural range between riders |
+| Knee path shape (per leg) | Offset at TDC, 90° and BDC; peak inward drift in the power phase (30–150°); knee over the foot (toe, else ankle) at 90° | Informational; inward drift ≥ 10 mm in the power phase is noted |
+| Knee trace | Fitted knee x/y over the stroke, seen from the front (rider's left on the right) | Chart and PDF panel |
+| Pelvic rock | Peak-to-peak of the hip-line angle over the stroke | **Worth a look above 5°** |
+| Pelvic tilt | Mean hip-line angle (+ = left hip lower), and mean height difference | Noted at ≥ 5 mm (≥ 2° without a height). Informational, with "see a fitter" |
+| Lateral sway | Peak-to-peak of hip and shoulder midpoint x over the stroke | Informational |
+| Foot stability | Peak-to-peak of ankle (and toe) x; ankle spacing | Informational |
+
+Findings use plain language, such as "Right knee tracks 13 mm further in than the left at the bottom of the stroke: check cleat rotation and position, stance width and insoles…". Advice stays cautious: off-the-shelf 1–4° cleat wedges are largely untested, so the report suggests a fitter for any wedge assessment. There is no fit score for a front view. Compare it with your own earlier front-view fits instead; the compare view only pairs front fits with front fits.
+
+### Evidence behind the thresholds
+
+- **Knee travel, 2–8 cm.** Ruby P, Hull ML, Hawkins D (1992). Three-dimensional knee joint loading during seated cycling. *J Biomech* 25(1):41–53. Summarised in FitzGibbon S, Vicenzino B, Sisto SA (2016). Intervention at the foot-shoe-pedal interface in competitive cyclists. *Int J Sports Phys Ther* 11(4):637–650 ([PMC4970853](https://pmc.ncbi.nlm.nih.gov/articles/PMC4970853)). This is variation between riders, not a clinical limit, so it isn't graded.
+- **Wedges change the knee path by about 10 mm, and only at extreme angles.** Sanderson et al., reviewed in FitzGibbon et al. (2016): only 10° wedges changed frontal knee motion (about 10 mm), and the 1–4° wedges common in fitting are largely untested. This sets the 10 mm note threshold for left/right differences and the cautious wording.
+- **Medial knee in the power phase.** Bailey MP, Maillardet FJ, Messenger N (2003). Kinematics of cycling in relation to anterior knee pain and patellar tendinitis. *J Sports Sci* 21(8):649–657: riders with a knee-pain history showed more medial knee position during extension. Bini RR and Hume PA (2014) found no kinematic difference between riders with and without knee pain, so this stays informational.
+- **Pelvic roll of a few degrees.** Sauer JL, Potter JJ, Weisshaar CL, Ploeg HL, Thelen DG (2007). Influence of gender, power, and hand position on pelvic motion during seated cycling. *Med Sci Sports Exerc* 39(12):2204–2211. The 5° peak-to-peak "worth a look" limit is a conservative heuristic based on this, not a published cut-off (only the abstract was checked).
+- **Sideways pelvic shift.** Rodseth J, Stewart A (2017), *S Afr J Sports Med* ([link](https://journals.assaf.org.za/index.php/sajsm/article/view/4239)).
+- **Stance width.** Disley BX, Li FX (2012). The effect of Q factor on gross mechanical efficiency and muscular activation in cycling. *Scand J Med Sci Sports* ([PubMed 22612455](https://pubmed.ncbi.nlm.nih.gov/22612455/)): 19.4% efficiency at 90–120 mm vs about 19.1% at 150–180 mm. Ankle spacing is shown only as context.
+- **Leg-length differences.** There is no peer-reviewed shim threshold. Fitter convention is to check cleats and saddle first, confirm a structural difference clinically, and shim only above about 5–6 mm, often half the difference ([BikeRadar](https://www.bikeradar.com/advice/fitness-and-training/how-to-deal-with-different-length-legs)). OpenVelo only says "see a fitter".
+
+### Front-view limitations
+
+- These are **2D estimates**. The knee also moves toward the camera, so its image size changes by a few percent over the stroke, and hip keypoints sit on clothing, not on the hip joints.
+- From behind, some pose engines confuse left and right. Check the L/R labels on the video overlay.
+- No front-view sample clip is bundled. The method is validated on synthetic riders (`tests/test_frontal.py`), with known offsets recovered within 3 mm.
+- The analysis-video export and saddle simulator are side-view only. The PDF report has a front-view layout.
+
 ## Riding-style target ranges
 
 | Metric | Endurance road | Race road | Triathlon / TT | Gravel / MTB |
@@ -311,6 +370,7 @@ python -m pytest -q               # run the test suite
 app.py                      Launches the studio (FastAPI + Uvicorn)
 src/
   kinematics.py             Leg tracking, crank angle, Fourier models, bootstrap CIs
+  frontal.py                Front/rear-view analysis: knee paths, symmetry, pelvis, sway
   posture.py                Back contour from the silhouette, roundness, posture checks
   extended.py               More measurements: ankle, heel drop, neck, wrist, smoothness, drift
   video_export.py           Side-by-side analysis video (ride + live posture panel)

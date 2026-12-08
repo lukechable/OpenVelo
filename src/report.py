@@ -18,7 +18,7 @@ INK = (23, 23, 6)
 def _latin(text):
     """Core PDF fonts are latin-1 only; map common unicode to safe equivalents."""
     repl = {'°': ' deg', '\u2014': '-', '–': '-', '’': "'", '‘': "'", '“': '"', '”': '"',
-            '…': '...', '•': '-', '≈': '~', '×': 'x'}
+            '…': '...', '•': '-', '≈': '~', '×': 'x', '−': '-'}
     for a, b in repl.items():
         text = text.replace(a, b)
     return text.encode('latin-1', 'replace').decode('latin-1')
@@ -218,6 +218,10 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
         clean = coach_text.replace('**', '').replace('### ', '').replace('## ', '').replace('# ', '')
         pdf.multi_cell(0, 5.5, _latin(clean))
 
+    return _finish(pdf, output_path)
+
+
+def _finish(pdf, output_path):
     data = bytes(pdf.output())
     if output_path:
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
@@ -321,3 +325,140 @@ def _extended_section(pdf, result):
         "clip mostly shows settling in, so film the end of a long interval to see fatigue."),
         new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_text_color(0, 0, 0)
+
+
+FRONT_STATUS_TXT = {'ok': 'Typical', 'watch': 'Worth a look', 'info': 'For reference', 'na': 'n/a'}
+FRONT_STATUS_RGB = {'ok': STATUS_RGB['ok'], 'watch': STATUS_RGB['watch'], 'info': (90, 90, 90), 'na': (120, 120, 120)}
+
+
+def _fmt_check_value(c):
+    unit = c.get('unit') or ''
+    sep = '' if unit == '°' else ' '
+
+    def one(v):
+        return '-' if v is None else f"{v:.0f}{sep}{unit}" if unit != '°' else f"{v:.1f}{unit}"
+    v = c.get('value')
+    if isinstance(v, (list, tuple)):
+        return ' / '.join(one(x) for x in v)
+    txt = one(v)
+    ci = c.get('ci')
+    if ci and v is not None and all(x is not None for x in ci):
+        txt += f" (+/-{(ci[1] - ci[0]) / 2:.0f})"
+    return txt
+
+
+def generate_front_report(result, snapshot_paths, output_path=None, coach_text=None, rider_name=""):
+    """PDF for a front-view fit (result['mode'] == 'front'): knee paths, pelvis, sway and findings."""
+    fr = result.get('frontal') or {}
+    pdf = BikeFitPDF()
+    pdf.set_auto_page_break(True, margin=18)
+    pdf.add_page()
+
+    pdf.set_font('Helvetica', '', 10)
+    who = f"Rider: {rider_name}   |   " if rider_name else ""
+    cam = 'behind' if fr.get('camera') == 'rear' else 'in front of'
+    pdf.cell(0, 6, _latin(f"{who}Front-view analysis (camera {cam} the rider)   |   {datetime.now():%d %b %Y %H:%M}"),
+             new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    bio = result.get('biomech') or {}
+    extras = []
+    if bio.get('cadence_rpm'):
+        extras.append(f"Cadence {bio['cadence_rpm']:.0f} rpm")
+    if bio.get('cycles_detected'):
+        extras.append(f"{bio['cycles_detected']} pedal strokes modelled")
+    if (result.get('quality') or {}).get('grade'):
+        extras.append(f"{result['quality']['grade'].capitalize()} capture quality")
+    extras.append(f"Distances in {fr.get('unit_label') or 'mm'}"
+                  + (f" (scaled from {fr['scale']['source']})" if (fr.get('scale') or {}).get('source') else ''))
+    pdf.set_font('Helvetica', '', 9)
+    pdf.set_text_color(90, 90, 90)
+    pdf.multi_cell(0, 5, _latin('   |   '.join(extras)), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
+
+    if 'kneetrace' in snapshot_paths:
+        pdf.section('Knee paths, seen from the front')
+        pdf.image(snapshot_paths['kneetrace'], x=10, w=190)
+        pdf.ln(2)
+
+    order = [k for k in ('ltdc', 'rtdc', 'lbdc', 'rbdc') if k in snapshot_paths]
+    if order:
+        # Front-view clips are often portrait: size frames so a row stays under ~100 mm,
+        # and fit as many per row as the page width allows (2 landscape, 3-4 portrait)
+        w = min(93.0, 100.0 * 93.0 / _image_h(snapshot_paths[order[0]], 93.0))
+        per_row = max(1, min(len(order), int((190 + 3) // (w + 3))))
+        if 3 <= per_row < len(order):   # e.g. four portrait frames: one row of four, not 3 + 1
+            per_row = len(order)
+            w = (190 + 3) / per_row - 3
+        row_h0 = max(_image_h(snapshot_paths[k], w) for k in order)
+        if pdf.get_y() + 14 + row_h0 > pdf.page_break_trigger:
+            pdf.add_page()   # keep the heading with its first row of images
+        pdf.section('Key positions')
+        y = pdf.get_y()
+        row_h = 0
+        for i, k in enumerate(order):
+            col = i % per_row
+            if col == 0 and i > 0:
+                y += row_h + 4
+            if col == 0 and y + _image_h(snapshot_paths[k], w) > pdf.page_break_trigger:
+                pdf.add_page()
+                y = pdf.get_y()
+            info = pdf.image(snapshot_paths[k], x=10 + (w + 3) * col, y=y, w=w)
+            row_h = max(row_h if col else 0, info.rendered_height)
+        pdf.set_y(y + row_h + 4)
+
+    checks = result.get('checks') or []
+    if checks:
+        pdf.section('Front-view measurements')
+        widths = [70, 45, 30]
+        pdf.set_font('Helvetica', 'B', 10)
+        pdf.set_fill_color(246, 246, 222)
+        for w, h in zip(widths, ['Measurement', 'Value', 'Status']):
+            pdf.cell(w, 8, h, border=1, align='C', fill=True)
+        pdf.ln()
+        for c in checks:
+            pdf.set_font('Helvetica', '', 9)
+            pdf.cell(widths[0], 7, _latin(c['label']), border=1)
+            pdf.cell(widths[1], 7, _latin(_fmt_check_value(c)), border=1, align='C')
+            st = c.get('status', 'info')
+            pdf.set_text_color(*FRONT_STATUS_RGB.get(st, FRONT_STATUS_RGB['na']))
+            pdf.cell(widths[2], 7, FRONT_STATUS_TXT.get(st, st), border=1, align='C')
+            pdf.set_text_color(0, 0, 0)
+            pdf.ln()
+        pdf.set_font('Helvetica', 'I', 8)
+        pdf.set_text_color(90, 90, 90)
+        pdf.multi_cell(0, 4.5, _latin("Knee offsets are measured from the hip-ankle line: + inward toward the top tube, "
+                                      "- outward. TDC = knee at its highest point. Only pelvic rock is graded (seated "
+                                      "riders roll only a few degrees, Sauer et al. 2007; the 5 deg flag is a "
+                                      "heuristic). Knee travel varies 2-8 cm between riders (Ruby et al. 1992, via "
+                                      "FitzGibbon et al. 2016), so it is for reference and for comparing your "
+                                      "own fits before and after a change."),
+                       new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_text_color(0, 0, 0)
+
+    pdf.section('Findings')
+    finds = result.get('findings') or []
+    if not finds:
+        pdf.set_font('Helvetica', '', 10)
+        pdf.multi_cell(0, 6, "Not enough clear pedal strokes to describe the knee paths.",
+                       new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    for f in finds:
+        pdf.set_font('Helvetica', 'B', 10)
+        pdf.set_text_color(*FRONT_STATUS_RGB.get(f['severity'], FRONT_STATUS_RGB['info']))
+        pdf.multi_cell(0, 6, _latin(f"{FRONT_STATUS_TXT.get(f['severity'], '')}: {f['title']}"),
+                       new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_text_color(0, 0, 0)
+        pdf.set_font('Helvetica', '', 9.5)
+        pdf.multi_cell(0, 5, _latin(f['detail']), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.ln(1)
+
+    if result.get('warnings'):
+        pdf.section('Capture quality notes')
+        pdf.set_font('Helvetica', 'I', 9)
+        for w in result['warnings']:
+            pdf.multi_cell(0, 5, _latin(f"- {w}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    if coach_text:
+        pdf.section('Coach notes')
+        pdf.set_font('Helvetica', '', 10)
+        clean = coach_text.replace('**', '').replace('### ', '').replace('## ', '').replace('# ', '')
+        pdf.multi_cell(0, 5.5, _latin(clean))
+    return _finish(pdf, output_path)

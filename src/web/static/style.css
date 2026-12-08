@@ -1117,3 +1117,13 @@ dialog::backdrop { background: var(--color-backdrop); backdrop-filter: blur(4px)
 .extended-help summary .icon { width: 14px; height: 14px; transition: rotate var(--dur-fast) ease-out; }
 .extended-help[open] summary .icon { rotate: 90deg; }
 .extended-help p { font-size: 0.8125rem; color: var(--color-text-secondary); margin-top: var(--s-1); text-wrap: pretty; }
+/* Front-view fits */
+.view-choice { margin-bottom: var(--s-5); display: grid; gap: var(--s-2); }
+.view-choice .segmented { max-width: 360px; }
+.view-guide { margin-top: var(--s-2); padding: var(--s-4); border-radius: var(--r-md); background: var(--color-surface-raised); border: 1px solid var(--color-border); }
+.fit-item-meta .badge { margin-inline-end: 6px; vertical-align: middle; height: 20px; font-size: 0.6875rem; }
+.chart-wrap polygon.series { fill: none; }
+.metric[data-check] { min-width: 0; }
+.metric[data-check] .metric-top { flex-wrap: wrap; }
+.metric[data-check] .metric-name { min-width: 0; overflow-wrap: anywhere; }
+.metric[data-check] .metric-value { white-space: normal; font-size: 1.125rem; }

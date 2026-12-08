@@ -225,3 +225,111 @@ export function drawPose(ctx, pose, rect, { layers = {}, crank = null, trail = n
     }
   }
 }
+
+// ---------------------------------------------------------------- front view
+const FRONT_BONES = [
+  ["left_shoulder", "right_shoulder"], ["left_shoulder", "left_hip"], ["right_shoulder", "right_hip"],
+  ["left_hip", "left_knee"], ["left_knee", "left_ankle"], ["left_ankle", "left_toe"],
+  ["right_hip", "right_knee"], ["right_knee", "right_ankle"], ["right_ankle", "right_toe"],
+];
+
+/**
+ * Front/rear-view overlay: fitted knee paths per leg, recent knee trails, the
+ * skeleton, and the hip line with its tilt. layers: { skeleton, paths, pelvis }.
+ * `paths` = { left: [[x,y],...], right: [...] } normalised; `trails` likewise.
+ */
+export function drawFront(ctx, pose, rect, { layers = {}, paths = null, trails = null } = {}) {
+  const col = palette();
+  const legCol = { left: cssVar("--color-chart-series") || col.accent, right: cssVar("--color-chart-series-2") || "#6aa7ff" };
+  const P = (p) => [rect.x + p[0] * rect.w, rect.y + p[1] * rect.h];
+  const J = pose.joints;
+  const scale = Math.max(0.7, Math.min(1.4, rect.h / 520));
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  if (layers.paths !== false && paths) {
+    for (const [side, pts] of Object.entries(paths)) {
+      if (!pts?.length) continue;
+      for (const pass of [0, 1]) {
+        ctx.strokeStyle = pass ? legCol[side] : col.shadow;
+        ctx.lineWidth = (pass ? 2.5 : 5.5) * scale;
+        ctx.beginPath();
+        pts.map(P).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+  }
+  if (layers.paths !== false && trails) {
+    for (const [side, trail] of Object.entries(trails)) {
+      ctx.strokeStyle = legCol[side];
+      ctx.lineWidth = 2;
+      for (let i = 1; i < trail.length; i++) {
+        ctx.globalAlpha = (i / trail.length) * 0.7;
+        const a = P(trail[i - 1]), b = P(trail[i]);
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(b[0], b[1]);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  if (layers.pelvis !== false && J.left_hip && J.right_hip) {
+    const a = P(J.left_hip), b = P(J.right_hip);
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const ext = 0.35;
+    ctx.save();
+    ctx.setLineDash([6, 5]);
+    ctx.strokeStyle = "rgba(255,255,255,0.8)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(a[0] - dx * ext, a[1] - dy * ext);
+    ctx.lineTo(b[0] + dx * ext, b[1] + dy * ext);
+    ctx.stroke();
+    ctx.restore();
+    const tilt = pose.angles?.pelvis;
+    if (tilt != null) {
+      const low = Math.abs(tilt) < 0.25 ? "level" : `${tilt > 0 ? "L" : "R"} low`;
+      angleLabel(ctx, (a[0] + b[0]) / 2, Math.min(a[1], b[1]) - 26 * scale, `Pelvis ${Math.abs(tilt).toFixed(1)}° ${low}`, col);
+    }
+  }
+
+  if (layers.skeleton !== false) {
+    for (const pass of [0, 1]) {
+      ctx.strokeStyle = pass ? col.bone : col.shadow;
+      ctx.lineWidth = (pass ? 3 : 6) * scale;
+      ctx.beginPath();
+      for (const [a, b] of FRONT_BONES) {
+        if (!J[a] || !J[b]) continue;
+        const p = P(J[a]), q = P(J[b]);
+        ctx.moveTo(p[0], p[1]);
+        ctx.lineTo(q[0], q[1]);
+      }
+      ctx.stroke();
+    }
+    for (const [k, v] of Object.entries(J)) {
+      const side = k.startsWith("left_") ? "left" : k.startsWith("right_") ? "right" : null;
+      if (!side) continue;
+      const p = P(v);
+      ctx.fillStyle = col.shadow;
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], 6.5 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = legCol[side];
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], 4.5 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Side labels beside the knees, so a rider can check left/right were read correctly
+    for (const side of ["left", "right"]) {
+      const k = J[`${side}_knee`];
+      if (!k) continue;
+      const p = P(k);
+      const other = J[`${side === "left" ? "right" : "left"}_knee`];
+      const dir = other ? Math.sign(k[0] - other[0]) || 1 : 1;
+      angleLabel(ctx, p[0] + dir * 26 * scale, p[1], side === "left" ? "L" : "R", col);
+    }
+  }
+}
