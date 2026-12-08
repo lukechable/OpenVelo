@@ -7,6 +7,7 @@ from fpdf.enums import XPos, YPos
 from PIL import Image
 
 from src import fit_profiles as fp
+from src import flexibility as flextest
 
 STATUS_TXT = {'ok': 'In range', 'watch': 'Borderline', 'fix': 'Adjust', 'na': 'n/a'}
 STATUS_RGB = {'ok': (22, 163, 74), 'watch': (217, 119, 6), 'fix': (220, 38, 38), 'na': (120, 120, 120)}
@@ -170,6 +171,12 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
         pdf.set_text_color(90, 90, 90)
         pdf.cell(0, 5, _latin('   |   '.join(extras)), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         pdf.set_text_color(0, 0, 0)
+    # Flexibility on its own line: a measured summary can be long
+    pdf.set_font('Helvetica', '', 9)
+    pdf.set_text_color(90, 90, 90)
+    pdf.multi_cell(0, 5, _latin(f"Flexibility: {flextest.describe(result.get('rider'))}"),
+                   new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
     if result.get('score') is not None:
         pdf.set_font('Helvetica', 'B', 22)
         sc = result['score']
@@ -241,6 +248,7 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
     pdf.set_text_color(0, 0, 0)
 
     _bike_section(pdf, result.get('bike_fit'))
+    _flex_section(pdf, (result.get('rider') or {}).get('flexibility_test'))
 
     # Back & posture
     post = result.get('posture') or {}
@@ -310,6 +318,41 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
         pdf.multi_cell(0, 5.5, _latin(clean))
 
     return _finish(pdf, output_path)
+
+
+def _flex_section(pdf, rec):
+    """Measured flexibility tests (src/flexibility.py): values, bands and sources."""
+    tests = (rec or {}).get('tests') or {}
+    if not tests:
+        return
+    pdf.section('Flexibility tests')
+    pdf.set_font('Helvetica', '', 9)
+
+    def cat(c):
+        return fp.FLEXIBILITY[c]['label'] if c in fp.FLEXIBILITY else 'not graded (photo not a valid test)'
+    rows = []
+    k = tests.get('kea')
+    if k:
+        hip = f", hip at {k['hip_flexion_deg']:.0f} deg" if k.get('hip_flexion_deg') is not None else ''
+        rows.append(f"Knee extension test (hamstrings): deficit {k['deficit_deg']:.0f} deg{hip} -> "
+                    f"{cat(k.get('category'))}. Over {flextest.KEA_LIMITED_DEG} deg is limited (convention), "
+                    f"{flextest.KEA_FLEXIBLE_DEG} deg or less flexible.")
+    t = tests.get('toe_touch')
+    if t:
+        rows.append(f"Toe touch: fingertips {t['ftf_cm']:+.0f} cm from the floor (+ = above) -> {cat(t.get('category'))}. "
+                    f"Above +{flextest.FTF_LIMITED_CM} cm is limited, {flextest.FTF_FLEXIBLE_CM} cm or further "
+                    "flexible (heuristic).")
+    if tests.get('schober_cm') is not None:
+        rows.append(f"Modified Schober: +{tests['schober_cm']:.1f} cm "
+                    f"({'under' if tests['schober_cm'] < flextest.SCHOBER_NORMAL_CM else 'at or over'} the "
+                    f"{flextest.SCHOBER_NORMAL_CM:g} cm convention for normal lumbar flexion).")
+    basis = {'kea': 'the knee extension test', 'toe_touch': 'the toe touch'}.get(rec.get('basis'))
+    rows.append(("Category from " + basis if basis else "Category from your self-report") +
+                (", moved one step toward limited by the Schober result." if rec.get('schober_adjusted') else ".") +
+                " Holliday & Swart 2021: hamstring flexibility predicts saddle height and bar drop. 2D photo "
+                "estimate: camera angle and pose tracking add several degrees of error.")
+    for r in rows:
+        pdf.multi_cell(0, 5, _latin(f"- {r}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
 
 def _finish(pdf, output_path):

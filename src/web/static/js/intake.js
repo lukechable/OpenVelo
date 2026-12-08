@@ -2,6 +2,7 @@
 // details one question at a time. Fully offline: answers come from quick-reply
 // chips or free text understood by small local parsers.
 import { $, h, icon, store, reducedMotion } from "./util.js";
+import { openFlexTest, flexText } from "./flextest.js";
 
 const PROFILE_WORDS = [
   ["tri_tt", /\b(tri|triathlon|ironman|70\.3|time ?trial|tt|aero ?bars?|aero)\b/i],
@@ -150,14 +151,32 @@ function buildQuestions(cfg) {
     },
     {
       id: "flexibility",
-      ask: () => "Stand with straight legs and reach for the floor. Where do your hands get to?",
-      chips: () => [
+      ask: () => "Stand with straight legs and reach for the floor. Where do your hands get to? Or measure it with two quick photo tests.",
+      chips: (s) => [
         { label: "Above my toes", value: "limited" },
         { label: "My toes", value: "average" },
         { label: "Palms on the floor", value: "flexible" },
+        {
+          label: s.flexibility_test ? "Re-test with photos" : "Check my flexibility", icon: "camera",
+          // Opens the photo tests (flextest.js); their result answers this question
+          action: ({ answers, answer }) => openFlexTest({
+            config: cfg, height: answers.height || null,
+            selfReport: answers.flexibility_test?.self_report || answers.flexibility || "average",
+            initial: answers.flexibility_test?.tests || null,
+            onApply: (payload, preview) => answer(flexText(preview.category, preview), { measured: { ...payload, ...preview } }),
+          }),
+        },
       ],
       placeholder: "For example: just past my knees",
       parse(text, chip) {
+        if (chip && typeof chip === "object" && chip.measured) {
+          // Measured tests beat the self-report; the server recomputes the category from the values
+          const m = chip.measured;
+          const reply = m.source === "measured"
+            ? `Measured: ${m.summary}. ${{ limited: "I'll open your hip and torso targets so the position stays sustainable.", average: "I'll use the standard targets.", flexible: "You can hold a lower position, so I'll tighten the targets slightly." }[m.category]}`
+            : "None of the photos was a valid test, so I'll keep your answer for now. You can re-test from your fit report.";
+          return { value: m.category, also: { flexibility_test: { self_report: m.self_report, tests: m.tests, category: m.category, summary: m.summary, source: m.source } }, reply };
+        }
         const key = chip ?? matchFirst(FLEX_WORDS, text);
         if (!key) return { error: "Tell me roughly where your hands reach: above your toes, your toes, or the floor." };
         const reply = {
@@ -165,9 +184,10 @@ function buildQuestions(cfg) {
           average: "Average flexibility. I'll use the standard targets.",
           flexible: "Nice. You can hold a lower position, so I'll tighten the targets slightly.",
         }[key];
-        return { value: key, reply };
+        // A new self-report replaces an earlier photo measurement (the latest explicit answer wins)
+        return { value: key, also: { flexibility_test: null }, reply };
       },
-      show: (v) => cfg.flexibility[v]?.label || "Average",
+      show: (v, s) => (s?.flexibility_test ? flexText(v, s.flexibility_test) : cfg.flexibility[v]?.label || "Average"),
     },
     {
       id: "pains",
@@ -303,6 +323,8 @@ export function createIntake({ config, onChange }) {
   if ("profile" in answers && !config.profiles[answers.profile]) delete answers.profile;
   if ("flexibility" in answers && !config.flexibility[answers.flexibility]) delete answers.flexibility;
   if ("effort" in answers && !config.efforts?.[answers.effort]) delete answers.effort;
+  const ft = answers.flexibility_test;
+  if (ft !== undefined && (!ft || typeof ft !== "object" || Array.isArray(ft) || !ft.tests || typeof ft.tests !== "object")) delete answers.flexibility_test;
   if ("pains" in answers) {
     if (Array.isArray(answers.pains)) answers.pains = answers.pains.filter((k) => k in config.pains);
     else delete answers.pains;
@@ -356,6 +378,7 @@ export function createIntake({ config, onChange }) {
         "aria-pressed": q.multi ? String(picked.has(c.value)) : null,
         onclick: () => {
           if (busy) return;
+          if (c.action) return c.action({ answers, answer });
           if (!q.multi) return answer(c.label, c.value);
           if (c.exclusive) return answer(c.label, []);
           picked.has(c.value) ? picked.delete(c.value) : picked.add(c.value);
@@ -399,6 +422,10 @@ export function createIntake({ config, onChange }) {
       return;
     }
     answers[q.id] = res.value;
+    for (const [k, v] of Object.entries(res.also || {})) {
+      if (v == null) delete answers[k];
+      else answers[k] = v;
+    }
     save();
     quick.replaceChildren();
     await botSay(res.reply);
@@ -417,7 +444,7 @@ export function createIntake({ config, onChange }) {
     return h("dl", { class: "intake-summary" }, Q.map((q, i) =>
       h("div", { class: "intake-row" },
         h("dt", {}, LABELS[q.id]),
-        h("dd", {}, q.show(answers[q.id])),
+        h("dd", {}, q.show(answers[q.id], answers)),
         h("button", { type: "button", class: "link-btn intake-edit", "aria-label": `Change ${LABELS[q.id].toLowerCase()}`, onclick: () => { if (!busy) { editing = true; ask(i); } } }, "Change"))));
   }
 

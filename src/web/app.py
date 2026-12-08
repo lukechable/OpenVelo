@@ -28,6 +28,7 @@ from pydantic import BaseModel
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 from src import asymmetry, bike_fit, coach, engine, fit_profiles as fp, frontal, pose_backends as pb, report  # noqa: E402
 from src import video_export  # noqa: E402
+from src import flexibility as flextest  # noqa: E402
 
 VERSION = "3.0.0"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -282,6 +283,19 @@ def _check_measurements(**vals):
         raise HTTPException(400, err)
 
 
+def _check_flex_test(payload):
+    """Validate a measured-flexibility payload (dict, or a JSON string from a form). 400 on a bad value."""
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            raise HTTPException(400, "Flexibility test isn't valid JSON.")
+    try:
+        return flextest.validate(payload)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 def _sample_path(sample_id):
     path = os.path.realpath(os.path.join(SAMPLES_DIR, sample_id))
     if (not path.startswith(os.path.realpath(SAMPLES_DIR) + os.sep) or not os.path.isfile(path)
@@ -393,6 +407,7 @@ def get_config():
         'efforts': fp.EFFORTS,
         'default_effort': fp.DEFAULT_EFFORT,
         'accuracy_deg': list(fp.ACCURACY_DEG),
+        'flex_tests': flextest.config(),
         'backends': pb.BACKENDS,
         'available_backends': pb.available(),
         'samples': samples,
@@ -435,6 +450,7 @@ def create_job(
     stem_mm: Optional[float] = Form(None),
     reach_mm: Optional[float] = Form(None),
     effort: Optional[str] = Form(fp.DEFAULT_EFFORT),
+    flexibility_test: Optional[str] = Form(None),
 ):
     _check_inputs(profile, backend, crank_mm, rider_height)
     view = _check_view(view)
@@ -444,6 +460,11 @@ def create_job(
     _check_measurements(inseam_cm=inseam, **bike)
     if flexibility not in fp.FLEXIBILITY:
         flexibility = 'average'
+    # Measured flexibility tests (src/flexibility.py) take precedence over the self-report
+    flex_record = None
+    if flexibility_test:
+        self_report, tests = _check_flex_test(flexibility_test)
+        flexibility, flex_record = flextest.resolve(self_report or flexibility, tests)
     pain_list = [p for p in (pains or '').split(',') if p in fp.PAINS]
 
     if view == 'front':
@@ -490,6 +511,8 @@ def create_job(
                   bike=bike_fit.bike_dict(**bike), effort=effort)
     rider = {'name': (rider_name or '').strip()[:60], 'height_cm': rider_height, 'crank_mm': crank_mm,
              'inseam_cm': inseam}
+    if flex_record:
+        rider['flexibility_test'] = flex_record
     if view == 'side':
         rider['effort'] = effort  # front-view fits ignore effort
     jid = uuid.uuid4().hex
@@ -500,6 +523,43 @@ def create_job(
     threading.Thread(target=_run_job, args=(jid, sid, media_path, media_type, params, source, title, rider),
                      daemon=True).start()
     return {'job_id': jid}
+
+
+@app.post("/api/flexibility")
+def measure_flexibility(
+    file: Optional[UploadFile] = File(None),
+    test: str = Form(...),
+    height_cm: Optional[float] = Form(None),
+    backend: str = Form("auto"),
+):
+    """
+    Measure a flexibility test from one side-on photo (src/flexibility.py): 'kea' (active knee
+    extension) or 'toe_touch'. Nothing is stored: the browser attaches the values to a fit via
+    create_job's flexibility_test field or rescore.
+    """
+    if test not in flextest.TESTS:
+        raise HTTPException(400, f"Unknown flexibility test '{str(test)[:20]}'. Choose 'kea' or 'toe_touch'.")
+    if backend != 'auto' and backend not in pb.BACKENDS:
+        raise HTTPException(400, f"Unknown pose engine '{backend}'")
+    if height_cm is not None and not (100 <= height_cm <= 230):
+        raise HTTPException(400, "Enter a height between 100 and 230 cm.")
+    if not file or not file.filename:
+        raise HTTPException(400, "Choose a photo of the test.")
+    ext = os.path.splitext(file.filename)[1].lower()
+    if ext not in IMAGE_EXT:
+        raise HTTPException(400, "Upload a photo (JPG, PNG or WebP) of the test, not a video.")
+    fd, tmp = tempfile.mkstemp(suffix=ext)
+    os.close(fd)
+    try:
+        _save_upload(file, tmp)
+        with WORKER:
+            res = flextest.analyze_photo(tmp, test, height_cm=height_cm, backend=backend)
+        return _json_safe(res)
+    except engine.AnalysisError as e:
+        raise HTTPException(422, str(e))
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 @app.get("/api/jobs/{jid}")
@@ -597,6 +657,9 @@ class RescoreRequest(BaseModel):
     reach_mm: Optional[float] = None
     # Effort while filming (side view only): leave it out to keep the stored value
     effort: Optional[str] = None
+    # Measured flexibility tests ({"tests": {...}, "self_report": ...}): leave it out to keep the stored
+    # result (then the stored measurement beats `flexibility`), send null to go back to the self-report.
+    flexibility_test: Optional[dict] = None
 
 
 @app.post("/api/sessions/{sid}/rescore")
@@ -611,7 +674,25 @@ def rescore(sid: str, req: RescoreRequest):
         data['rider'] = dict(data.get('rider') or {}, inseam_cm=given.pop('inseam_cm'))
     if given:
         data['bike'] = dict(bike_fit.bike_dict(**(data.get('bike') or {})), **given)
-    flex = req.flexibility if req.flexibility in fp.FLEXIBILITY else 'average'
+    flex_in = req.flexibility if req.flexibility in fp.FLEXIBILITY else 'average'
+    stored = (data.get('rider') or {}).get('flexibility_test') or None
+    if 'flexibility_test' in req.model_fields_set:
+        if req.flexibility_test is None:
+            # Back to the self-report the rider gave before measuring
+            flex, record = (stored or {}).get('self_report') or flex_in, None
+        else:
+            self_report, tests = _check_flex_test(req.flexibility_test)
+            flex, record = flextest.resolve(self_report or (stored or {}).get('self_report') or flex_in, tests)
+    elif stored:
+        # The page echoes rider.flexibility (the measured category): keep the stored self-report instead
+        flex, record = flextest.resolve(stored.get('self_report') or flex_in, stored.get('tests') or {})
+    else:
+        flex, record = flex_in, None
+    rider = dict(data.get('rider') or {})
+    rider.pop('flexibility_test', None)
+    if record:
+        rider['flexibility_test'] = record
+    data['rider'] = rider
     pains = [p for p in req.pains if p in fp.PAINS]
     if data.get('mode') == 'front':
         frontal.score_front(data, req.profile, flex, pains)
