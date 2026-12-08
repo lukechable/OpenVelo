@@ -110,6 +110,10 @@ PROFILES = {
 
 DEFAULT_PROFILE = "road_endurance"
 
+# Hip bounce per pedal stroke (mm): up to OK is fine, above FIX triggers a saddle-height recommendation.
+HIP_ROCK_OK_MM = 10
+HIP_ROCK_FIX_MM = 15
+
 FLEXIBILITY = {
     "limited": {"label": "Limited", "help": "Can't touch toes with straight legs"},
     "average": {"label": "Average", "help": "Fingertips reach toes"},
@@ -313,11 +317,11 @@ def build_recommendations(metrics, profile_key, extra=None, ranges=None):
 
     # 7. Hip rock (video only, from the crank-phase model).
     rock = extra.get("hip_rock_mm")
-    if rock is not None and rock > 18 and (ke is None or ke >= ranges["knee_ext"][0]):
+    if rock is not None and rock > HIP_ROCK_FIX_MM and (ke is None or ke >= ranges["knee_ext"][0]):
         recs.append({
             "priority": 2, "metric": "knee_ext",
             "title": "Hips rock on the saddle",
-            "detail": f"Your hips move about {rock:.0f} mm up and down each stroke. More than ~15 mm "
+            "detail": f"Your hips move about {rock:.0f} mm up and down each stroke. More than ~{HIP_ROCK_FIX_MM} mm "
                       "usually means the saddle is a touch high or the cleats are too far forward.",
         })
 

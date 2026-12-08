@@ -16,7 +16,7 @@ const app = {
   wizard: { profile: null, flexibility: "average", pains: new Set(), file: null, sample: null },
   fit: null,          // current session data
   player: null,       // video/overlay controller
-  pendingDelete: null,
+  pendingDeletes: new Set(), // ids hidden from lists until their delete runs (or is undone)
 };
 
 // ======================================================================
@@ -159,7 +159,7 @@ function fitListItem(s) {
 async function loadSessions() {
   try {
     const { sessions } = await api("/api/sessions");
-    return sessions.filter((s) => s.id !== app.pendingDelete);
+    return sessions.filter((s) => !app.pendingDeletes.has(s.id));
   } catch {
     return [];
   }
@@ -248,6 +248,7 @@ function setVideoError(msg) {
 }
 
 let previewUrl = null;
+let uploading = false; // an upload XHR is in flight (gone after a page reload)
 
 function setFile(file, sample = null) {
   const w = app.wizard;
@@ -319,6 +320,7 @@ async function submitFit(e) {
 
   const btn = $("#btn-analyze");
   btn.disabled = true;
+  uploading = true;
   location.hash = "#/analyzing/upload";
   try {
     const { job_id } = await upload("/api/jobs", form, (f) => setProgress(f * 0.05, `Uploading · ${Math.round(f * 100)}%`, "upload"));
@@ -331,6 +333,7 @@ async function submitFit(e) {
     if (parseHash().view === "analyzing") showJobError(err.message);
     else toast(`Upload failed: ${err.message}`, { tone: "error" });
   } finally {
+    uploading = false;
     btn.disabled = false;
   }
 }
@@ -342,7 +345,14 @@ function initWizard() {
   }));
   $("#fit-form").addEventListener("submit", submitFit);
   $("#btn-intake-continue").addEventListener("click", () => goStep("setup"));
-  $("#btn-chat-restart").addEventListener("click", () => app.intake.restart());
+  $("#btn-chat-restart").addEventListener("click", () => {
+    if (!app.intake.restart()) return;
+    // A new rider: don't carry the previous rider's details into the upload
+    store.set("name", "");
+    store.set("height", "");
+    store.set("crank", "172.5");
+    app.wizard.flexibility = "average";
+  });
   const input = $("#in-file");
   input.addEventListener("change", () => input.files[0] && setFile(input.files[0]));
   const dz = $("#dropzone");
@@ -400,6 +410,12 @@ function watchJob(id) {
   $("#progress-error").hidden = true;
   $("#progress-title").textContent = "Building your fit";
   if (!id || id === "upload") {
+    // Reloaded mid-upload (or opened the URL directly): the upload is gone, so start again
+    if (!uploading) {
+      toast("The upload was interrupted. Choose your video again to start the analysis.");
+      location.replace("#/new");
+      return;
+    }
     setProgress(0, "Uploading", "upload");
     return;
   }
@@ -554,7 +570,7 @@ function renderCoach(coach) {
 
 function metricRow(d, key, meta) {
   const v = d.metrics?.[key];
-  if (!v) return null;
+  if (v == null || !Number.isFinite(v)) return null; // 0 is a real reading
   const [lo, hi] = d.ranges[key];
   const det = d.metric_detail?.[key];
   const ci = det?.ci;
@@ -640,6 +656,7 @@ function setupPlayer(d) {
   const layers = { skeleton: true, angles: true, crank: true, back: true };
   $$("#layer-toggles button").forEach((b) => (layers[b.dataset.layer] = b.getAttribute("aria-pressed") === "true"));
   msg.hidden = true;
+  $("#stage-notice").hidden = true;
   img.hidden = true;
   img.onload = null;
   video.hidden = false;
@@ -668,6 +685,13 @@ function setupPlayer(d) {
   const duration = () => (!frameMode && isFinite(video.duration) && video.duration > 0 ? video.duration : track.t[track.t.length - 1] || 1);
   const now = () => (frameMode ? fmTime : video.currentTime);
   const scrub = $("#scrub");
+  // Step one analysed frame (the track's sample rate), else assume 30 fps
+  const fps = Number(d.quality?.fps);
+  const frameDt = fps > 1 && fps <= 240 ? 1 / fps : 1 / 30;
+  // Only the first 45 s are analysed: past the track's end there's no pose to show
+  const trackEnd = track.t[track.t.length - 1];
+  const notice = $("#stage-notice");
+  notice.textContent = `Past the analysed section (first ${Math.round(trackEnd)} s)`;
 
   // Leg-extension events for scrubber ticks and the B shortcut
   const target = d.stroke?.events?.knee_ext_at;
@@ -692,18 +716,27 @@ function setupPlayer(d) {
     const t = now();
     const { ctx, width, height } = fitCanvas(canvas);
     ctx.clearRect(0, 0, width, height);
-    const rect = containRect(track.size[0], track.size[1], width, height);
-    const pose = poseAt(track, t);
-    const bs = backStatus(pose.backIndex, track.back_thresholds);
-    drawPose(ctx, pose, rect, { layers, crank: track.crank, backStatus: bs });
-    app.chart?.setCursor(pose.theta);
-    app.posture?.(t);
-    const chip = (k, v, cls = "") => h("span", { class: `hud-chip ${cls}` }, h("span", { class: "k" }, k), v);
-    const stroke = d.posture?.strokes?.find((s) => t >= s.t0 && t <= s.t1 + 0.02);
-    $("#hud-chips").replaceChildren(chip("Knee", deg(pose.angles.knee, 0)), chip("Hip", deg(pose.angles.hip, 0)),
-      pose.theta != null ? chip("Crank", `${Math.round(pose.theta)}°`) : "",
-      stroke ? chip("Stroke", stroke.n) : "",
-      bs ? chip("Back", `${pose.backIndex.toFixed(1)}%`, `hud-${bs}`) : "");
+    // Margin so the last frame or two of a fully analysed clip doesn't count as "past"
+    const past = t > trackEnd + 0.25;
+    if (notice.hidden !== !past) notice.hidden = !past;
+    if (past) {
+      app.chart?.setCursor(null);
+      app.posture?.(null);
+      $("#hud-chips").replaceChildren();
+    } else {
+      const rect = containRect(track.size[0], track.size[1], width, height);
+      const pose = poseAt(track, t);
+      const bs = backStatus(pose.backIndex, track.back_thresholds);
+      drawPose(ctx, pose, rect, { layers, crank: track.crank, backStatus: bs });
+      app.chart?.setCursor(pose.theta);
+      app.posture?.(t);
+      const chip = (k, v, cls = "") => h("span", { class: `hud-chip ${cls}` }, h("span", { class: "k" }, k), v);
+      const stroke = d.posture?.strokes?.find((s) => t >= s.t0 && t <= s.t1 + 0.02);
+      $("#hud-chips").replaceChildren(chip("Knee", deg(pose.angles.knee, 0)), chip("Hip", deg(pose.angles.hip, 0)),
+        pose.theta != null ? chip("Crank", `${Math.round(pose.theta)}°`) : "",
+        stroke ? chip("Stroke", stroke.n) : "",
+        bs ? chip("Back", `${pose.backIndex.toFixed(1)}%`, `hud-${bs}`) : "");
+    }
     const dur = duration();
     scrub.value = String(Math.round((t / dur) * 1000));
     $("#scrub-fill").style.width = `${(t / dur) * 100}%`;
@@ -788,8 +821,8 @@ function setupPlayer(d) {
   scrub.oninput = () => { pause(); seek((Number(scrub.value) / 1000) * duration()); };
   $("#btn-play").onclick = toggle;
   const step = (dt) => { pause(); seek(now() + dt); };
-  $("#btn-prev").onclick = () => step(-1 / 30);
-  $("#btn-next").onclick = () => step(1 / 30);
+  $("#btn-prev").onclick = () => step(-frameDt);
+  $("#btn-next").onclick = () => step(frameDt);
   $$('input[name="speed"]').forEach((r) => (r.onchange = () => {
     video.playbackRate = Number(r.value);
     if (fmTimer) { pause(); play(); }
@@ -803,7 +836,7 @@ function setupPlayer(d) {
   setPlaying(false);
 
   app.player = {
-    toggle, step,
+    toggle, step, frameDt,
     seekTo(t) { pause(); seek(t); },
     nextBdc() {
       const t = now();
@@ -823,6 +856,7 @@ function setupPlayer(d) {
       video.removeEventListener("loadedmetadata", renderMarks);
       video.removeEventListener("error", onError);
       img.onload = null;
+      notice.hidden = true;
       video.removeAttribute("src");
       video.load();
       app.player = null;
@@ -872,7 +906,7 @@ async function rescore(profile) {
 
 function deleteFit() {
   const id = app.fit.id;
-  app.pendingDelete = id;
+  app.pendingDeletes.add(id);
   location.hash = "#/fits";
   let undone = false;
   const timer = setTimeout(async () => {
@@ -882,7 +916,7 @@ function deleteFit() {
     } catch (err) {
       toast(`Unable to delete the fit: ${err.message}`, { tone: "error" });
     }
-    if (app.pendingDelete === id) app.pendingDelete = null;
+    app.pendingDeletes.delete(id);
   }, 6000);
   toast("Fit deleted.", {
     action: {
@@ -890,7 +924,7 @@ function deleteFit() {
       run: () => {
         undone = true;
         clearTimeout(timer);
-        app.pendingDelete = null;
+        app.pendingDeletes.delete(id);
         route();
       },
     },
@@ -920,7 +954,7 @@ async function openCompare() {
     if (sel.value !== id) return false; // a newer choice is loading
     const rows = Object.entries(app.config.metrics).map(([k, meta]) => {
       const a = d.metrics[k], b = other.metrics[k];
-      if (!a || !b) return null;
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
       const [lo, hi] = d.ranges[k];
       const dist = (v) => (v < lo ? lo - v : v > hi ? v - hi : 0);
       const better = dist(a) < dist(b) - 0.5, worse = dist(a) > dist(b) + 0.5;
@@ -1011,8 +1045,8 @@ function initShortcuts() {
     }
     if (view !== "fit" || !app.player) return;
     if (e.key === " " && !e.target.closest("button, a, summary")) { e.preventDefault(); app.player.toggle?.(); }
-    else if (e.key === "ArrowLeft") { e.preventDefault(); app.player.step?.(e.shiftKey ? -1 : -1 / 30); }
-    else if (e.key === "ArrowRight") { e.preventDefault(); app.player.step?.(e.shiftKey ? 1 : 1 / 30); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); app.player.step?.(e.shiftKey ? -1 : -app.player.frameDt); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); app.player.step?.(e.shiftKey ? 1 : app.player.frameDt); }
     else if (e.key === "b" || e.key === "B") app.player.nextBdc?.();
     else if (e.key === "e" || e.key === "E") $("#btn-pdf").click();
   });

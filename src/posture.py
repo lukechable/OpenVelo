@@ -17,6 +17,8 @@ Conventions match kinematics.py: image pixels, x right, y down.
 """
 import numpy as np
 
+from src import fit_profiles as fp
+
 STATIONS = np.linspace(0.18, 0.94, 15)  # fraction of hip->shoulder; skips glutes and neck
 MASK_ON = 0.5
 MAX_REACH = 0.75                        # search up to this x chord length from the bone line
@@ -234,9 +236,9 @@ def posture_checks(res):
                            'value': f"{m[key]:.0f}°", 'detail': f"{tip}; target {lo:g}–{hi:g}°." if lo is not None else tip})
     rock = bio.get('hip_rock_mm')
     if rock is not None:
-        s = 'ok' if rock <= 10 else 'watch' if rock <= 15 else 'fix'
+        s = 'ok' if rock <= fp.HIP_ROCK_OK_MM else 'watch' if rock <= fp.HIP_ROCK_FIX_MM else 'fix'
         checks.append({'key': 'hip_rock', 'label': 'Pelvis stability', 'status': s, 'value': f"{rock:.0f} mm",
-                       'detail': 'Hip bounce per stroke; more than 10 mm suggests the saddle is too high.'})
+                       'detail': f'Hip bounce per stroke; over {fp.HIP_ROCK_FIX_MM} mm suggests the saddle is too high.'})
     if not checks:
         return None
     pts = {'ok': 1.0, 'watch': 0.5, 'fix': 0.0}

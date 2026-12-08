@@ -9,10 +9,13 @@ const PROFILE_WORDS = [
   ["road_race", /\b(race|racing|crits?|criterium|competitive|aggressive|fast group|road race)\b/i],
   ["road_endurance", /\b(endurance|sportive|gran fondo|fondo|commut\w*|comfort|leisure|long rides?|touring|road|fitness)\b/i],
 ];
-// "limited" first: "not very flexible" / "can't reach the floor" must not match "flexible"
+// First match wins. Negations first so "not very flexible" / "can't reach the floor" aren't
+// read as flexible; then flexible phrases, so "palms on the floor, knees straight" isn't
+// caught by "knees"; then the remaining limited words.
 const FLEX_WORDS = [
-  ["limited", /\b(limited|stiff|tight|not (very )?flexible|can'?t|cannot|shins?|knees?|above)\b/i],
+  ["limited", /\b(not (\w+ )?(flexible|bendy)|(can['’]?t|cannot|can not|unable to)( \w+)? (reach|touch|get)|inflexible|nowhere near)\b/i],
   ["flexible", /\b(palms?|floor|very flexible|flexible|yoga|bendy)\b/i],
+  ["limited", /\b(limited|stiff|tight|shins?|knees?|above)\b/i],
   ["average", /\b(toes?|fingertips?|average|normal|ok(ay)?|medium|so-?so)\b/i],
 ];
 const PAIN_WORDS = [
@@ -325,14 +328,16 @@ export function createIntake({ config, onChange }) {
       const first = Q.findIndex((q) => !(q.id in answers));
       ask(first === -1 ? 0 : first);
     },
+    /** Clear every answer and ask again. Returns false if it couldn't restart yet. */
     restart() {
-      if (busy) return; // mid-reply: restarting now would fork two conversations
+      if (busy) return false; // mid-reply: restarting now would fork two conversations
       answers = {};
       save();
       log.replaceChildren();
       editing = false;
       ask(0);
       input.focus();
+      return true;
     },
     /** Fill sensible defaults for anything unanswered (Continue at any time). */
     finalize() {

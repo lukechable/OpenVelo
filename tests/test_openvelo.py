@@ -354,3 +354,48 @@ def test_iorobust_video_detector_closed_on_error(tmp_path, monkeypatch):
     except RuntimeError:
         raised = True
     assert raised and det.closed
+
+
+# --------------------------------------------------------------------------- #
+# Web access control (needs httpx for FastAPI's TestClient)
+# --------------------------------------------------------------------------- #
+def _web_client(monkeypatch, token=None, hosts=('localhost', '127.0.0.1', '::1')):
+    import pytest
+    pytest.importorskip('httpx')
+    from fastapi.testclient import TestClient
+    from src.web import app as web
+    monkeypatch.setattr(web, 'ACCESS_TOKEN', token)
+    monkeypatch.setattr(web, 'ALLOWED_HOSTS', list(hosts))
+    return TestClient(web.app, base_url='http://localhost:8501')
+
+
+def test_web_rejects_unknown_host_header(monkeypatch):
+    c = _web_client(monkeypatch)
+    assert c.get('/api/config').status_code == 200
+    assert c.get('/api/config', headers={'Host': 'attacker.example'}).status_code == 400
+    assert c.get('/api/config', headers={'Host': '[::1]:8501'}).status_code == 200
+
+
+def test_web_blocks_cross_origin_writes(monkeypatch):
+    c = _web_client(monkeypatch)
+    for origin in ('https://evil.example', 'null'):
+        r = c.post('/api/jobs', data={'sample_id': 'videos/testvideo1.mp4'}, headers={'Origin': origin})
+        assert r.status_code == 403, origin
+        assert c.delete('/api/sessions/x', headers={'Origin': origin}).status_code == 403
+    # same-origin request passes the guard (and then fails validation on the bad profile)
+    r = c.post('/api/jobs', data={'profile': 'nope'}, headers={'Origin': 'http://localhost:8501'})
+    assert r.status_code == 400
+
+
+def test_web_access_token_flow(monkeypatch):
+    c = _web_client(monkeypatch, token='s3cret-token', hosts=('*',))
+    assert c.get('/api/config').status_code == 401
+    assert c.get('/').status_code == 401
+    assert c.get('/static/style.css').status_code == 200
+    assert c.get('/?token=wrong').status_code == 401
+    r = c.get('/?token=s3cret-token', follow_redirects=False)
+    assert r.status_code == 303 and r.headers['location'] == '/'
+    assert 'httponly' in r.headers['set-cookie'].lower()
+    assert c.get('/api/config').status_code == 200          # cookie now stored by the client
+    c.cookies.clear()
+    assert c.get('/api/config', headers={'Authorization': 'Bearer s3cret-token'}).status_code == 200

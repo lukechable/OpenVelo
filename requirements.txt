@@ -1,6 +1,8 @@
 # Pose estimation & video
 mediapipe>=0.10.30
-opencv-python-headless>=4.10.0
+# mediapipe and rtmlib both depend on opencv-contrib-python; using the same
+# distribution here avoids a third, separately versioned copy of cv2.
+opencv-contrib-python>=4.10.0
 
 # Kinematics
 numpy>=1.26.4

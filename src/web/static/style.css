@@ -698,6 +698,7 @@ legend { padding: 0; }
   border: 1px solid oklch(1 0 0 / 0.12); font-size: 0.8125rem; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .hud-chip .k { color: oklch(0.8 0.01 260); }
+.stage-notice { position: absolute; left: 50%; bottom: var(--s-3); transform: translateX(-50%); max-width: calc(100% - 2 * var(--s-3)); pointer-events: none; }
 .hud-chip .dot { width: 8px; height: 8px; border-radius: 50%; }
 .stage-layers { pointer-events: auto; display: flex; gap: 2px; padding: 3px; border-radius: var(--r-full); background: oklch(0.12 0.005 260 / 0.72); border: 1px solid oklch(1 0 0 / 0.12); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .stage-layers button { height: 26px; padding: 0 10px; border-radius: var(--r-full); font-size: 0.75rem; color: oklch(0.8 0.01 260); font-weight: 500; transition: background-color var(--dur-fast) ease-out, color var(--dur-fast) ease-out; }

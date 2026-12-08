@@ -5,23 +5,23 @@ Analysis runs as a background job so the UI can show real progress. Every
 finished analysis is saved as a *session* under output/sessions/<id>/ so riders
 can reopen past fits and compare them.
 """
+import hmac
 import json
+import math
 import os
 import shutil
 import sys
 import tempfile
 import threading
 import time
-import math
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
-
-import cv2
 from urllib.parse import urlsplit
 
+import cv2
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -46,9 +46,70 @@ MEDIA_TYPES = {'.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktim
 MAX_UPLOAD_BYTES = int(float(os.environ.get('OPENVELO_MAX_UPLOAD_MB', '2048')) * 1024 * 1024)
 JOB_TTL_S = 3600  # finished jobs are forgotten after an hour
 
+
+def _csv_env(name, default=''):
+    return [v.strip().lower() for v in os.environ.get(name, default).split(',') if v.strip()]
+
+
+# Access control (see README "Running on a network"):
+# - OPENVELO_ALLOWED_HOSTS: Host names the studio answers to. Defaults to loopback only, which
+#   blocks DNS-rebinding attacks; '*' disables the check (app.py does this when it generates a token).
+# - OPENVELO_TOKEN: when set, every API request needs it (cookie set by opening /?token=..., or an
+#   'Authorization: Bearer ...' header). app.py generates one when binding to a non-loopback host.
+# - OPENVELO_ALLOWED_ORIGINS: extra browser origins allowed to POST/DELETE (e.g. behind a reverse proxy).
+ALLOWED_HOSTS = _csv_env('OPENVELO_ALLOWED_HOSTS', 'localhost,127.0.0.1,::1')
+ACCESS_TOKEN = os.environ.get('OPENVELO_TOKEN') or None
+ALLOWED_ORIGINS = [o.rstrip('/') for o in _csv_env('OPENVELO_ALLOWED_ORIGINS')]
+TOKEN_COOKIE = 'openvelo_token'
+
 app = FastAPI(title="OpenVelo Studio", version=VERSION)
 os.makedirs(SESSIONS_DIR, exist_ok=True)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+def _hostname(host):
+    host = (host or '').strip().lower()
+    if host.startswith('['):  # [::1]:8501
+        return host[1:host.find(']')] if ']' in host else host
+    return host.rsplit(':', 1)[0] if host.count(':') == 1 else host
+
+
+def _token_ok(given):
+    return bool(given) and hmac.compare_digest(given.encode(), ACCESS_TOKEN.encode())
+
+
+def _has_token(request):
+    if ACCESS_TOKEN is None:
+        return True
+    auth = request.headers.get('authorization', '')
+    given = auth[7:] if auth.lower().startswith('bearer ') else request.cookies.get(TOKEN_COOKIE, '')
+    return _token_ok(given)
+
+
+_LOCKED_PAGE = ("<!doctype html><meta charset=utf-8><title>OpenVelo</title><body style='font:16px system-ui;"
+                "margin:3rem auto;max-width:34rem;padding:0 1rem'><h1>OpenVelo is locked</h1><p>This studio "
+                "needs an access link. Open the link printed in the terminal where OpenVelo is running "
+                "(it ends in <code>?token=…</code>).</p>")
+
+
+# Starlette runs the last-registered middleware first: check_host -> cross-origin/size -> access_control.
+@app.middleware("http")
+async def access_control(request: Request, call_next):
+    """Optional access token for network use."""
+    if ACCESS_TOKEN is not None:
+        given = request.query_params.get('token')
+        if given is not None and request.method == 'GET':
+            if not _token_ok(given):
+                return HTMLResponse(_LOCKED_PAGE, status_code=401)
+            resp = RedirectResponse('/' + request.url.path.lstrip('/'), status_code=303)
+            resp.set_cookie(TOKEN_COOKIE, ACCESS_TOKEN, httponly=True, samesite='strict',
+                            secure=request.url.scheme == 'https', max_age=30 * 24 * 3600)
+            return resp
+        if not request.url.path.startswith('/static/') and not _has_token(request):
+            if request.url.path.startswith(('/api/', '/models/')):
+                return JSONResponse({'detail': 'Access token required.'}, status_code=401)
+            return HTMLResponse(_LOCKED_PAGE, status_code=401)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -68,8 +129,20 @@ async def reject_cross_origin_writes(request: Request, call_next):
             return JSONResponse({'detail': f"File too large (limit {MAX_UPLOAD_BYTES // (1024 * 1024)} MB)."},
                                 status_code=413)
         origin = request.headers.get('origin')
-        if origin is not None and urlsplit(origin).netloc.lower() != request.headers.get('host', '').lower():
+        # Browsers can't add X-Forwarded-Host to a cross-site form post, so accepting it here is safe
+        same = {request.headers.get('host', '').lower(), request.headers.get('x-forwarded-host', '').lower()} - {''}
+        if (origin is not None and urlsplit(origin).netloc.lower() not in same
+                and origin.rstrip('/').lower() not in ALLOWED_ORIGINS):
             return JSONResponse({'detail': 'Cross-origin request blocked.'}, status_code=403)
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def check_host(request: Request, call_next):
+    """Answer only to allowed Host names: stops DNS-rebinding pages from reading local fits."""
+    if '*' not in ALLOWED_HOSTS and _hostname(request.headers.get('host')) not in ALLOWED_HOSTS:
+        return JSONResponse({'detail': 'Host not allowed. Set OPENVELO_ALLOWED_HOSTS to serve this name.'},
+                            status_code=400)
     return await call_next(request)
 
 

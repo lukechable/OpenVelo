@@ -5,8 +5,21 @@ Run directly with:
     python app.py
 """
 import argparse
+import ipaddress
+import os
+import secrets
 import webbrowser
+
 import uvicorn
+
+
+def _is_loopback(host):
+    if host == 'localhost':
+        return True
+    try:
+        return ipaddress.ip_address(host.strip('[]')).is_loopback
+    except ValueError:
+        return False
 
 
 def main():
@@ -17,8 +30,24 @@ def main():
     parser.add_argument("--reload", action="store_true", help="Enable live auto-reload for development")
     args = parser.parse_args()
 
-    url = f"http://{args.host}:{args.port}"
+    browse_host = args.host
+    query = ""
+    if not _is_loopback(args.host):
+        # Reachable from other machines: require an access token and accept any Host name
+        # (the token, not the Host header, is what protects the studio then).
+        token = os.environ.get("OPENVELO_TOKEN") or secrets.token_urlsafe(24)
+        os.environ["OPENVELO_TOKEN"] = token
+        os.environ.setdefault("OPENVELO_ALLOWED_HOSTS", "*")
+        query = f"/?token={token}"
+        if args.host in ("0.0.0.0", "::"):
+            browse_host = "localhost"
+    if ":" in browse_host and not browse_host.startswith("["):
+        browse_host = f"[{browse_host}]"
+
+    url = f"http://{browse_host}:{args.port}{query}"
     print(f"\n  OpenVelo is running at {url}")
+    if query:
+        print("  Share this link only with people who should see your fits; it contains the access token.")
     print("  Press Ctrl+C to stop.\n")
 
     if not args.no_browser:

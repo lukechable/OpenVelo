@@ -53,7 +53,7 @@ pip install -r requirements.txt
 
 Python 3.11–3.13 all work. Without conda, use a virtual environment instead: `python3 -m venv .venv && source .venv/bin/activate`, then `pip install -r requirements.txt`.
 
-> The last two lines of `requirements.txt` install the optional RTMPose engine (`rtmlib`, `onnxruntime`). Remove them for a lighter install; the studio uses the bundled MediaPipe model either way.
+> The `rtmlib` and `onnxruntime` lines in `requirements.txt` install the optional RTMPose engine. Remove them for a lighter install; the studio uses the bundled MediaPipe model either way.
 
 ### 2. Launch the studio
 
@@ -64,6 +64,17 @@ python app.py
 The studio opens at **http://127.0.0.1:8501**. No video yet? Select **See a sample report**, or choose **Use the sample ride** in step 3 of a new fit.
 
 Options: `--port 8600`, `--host 0.0.0.0` (to reach the studio from other devices), and `--no-browser`.
+
+#### Running on a network
+
+By default the studio only answers on this computer (`127.0.0.1`/`localhost`), and it refuses other Host names, so a malicious web page can't reach your fits through DNS rebinding. With `--host 0.0.0.0` (or any non-loopback address), anyone who can reach the port could otherwise see riders' videos, so OpenVelo locks itself with an access token and prints a link like `http://localhost:8501/?token=…`. Opening that link once stores the token in a cookie for 30 days; scripts can send `Authorization: Bearer <token>` instead. Treat the link like a password.
+
+| Environment variable | Purpose |
+|---|---|
+| `OPENVELO_TOKEN` | Use a fixed access token instead of a random one per start (also enables the lock on loopback). |
+| `OPENVELO_ALLOWED_HOSTS` | Comma-separated Host names to answer to (default `localhost,127.0.0.1,::1`; `*` for any). Needed when running `uvicorn src.web.app:app` directly on another address. |
+| `OPENVELO_ALLOWED_ORIGINS` | Extra origins allowed to upload or delete, e.g. `https://fit.example.com` behind a reverse proxy that rewrites the Host header. |
+| `OPENVELO_MAX_UPLOAD_MB` | Upload size limit (default 2048). |
 
 ### 3. Record a good video
 

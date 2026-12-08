@@ -4,7 +4,7 @@ import { $, h, icon, clock, toast } from "./util.js";
 import { drawPose, containRect, fitCanvas } from "./overlay.js";
 import { loaderBlock } from "./logo.js";
 
-const TASKS = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1";
+const TASKS = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0";
 const RECORD_S = 30;
 const MIN_S = 10;
 const IDX = { ear: [7, 8], shoulder: [11, 12], elbow: [13, 14], wrist: [15, 16], hip: [23, 24], knee: [25, 26], ankle: [27, 28], heel: [29, 30], toe: [31, 32] };
