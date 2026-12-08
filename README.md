@@ -286,10 +286,10 @@ The camera term matters. A slightly oblique camera turns the crank circle into a
 | Side-on | shoulder overlap ≤ 0.35 (the §10 check) | An angled view can mimic a cleat offset |
 | Pedal path shape | default path ellipse axis ratio ≥ 0.90 | A clearly oval path means the camera isn't square |
 | Residual | best rms/*r* ≤ 5% | Synthetic riders with 3 px jitter on a 60 px crank sit at 2.5% |
-| Improvement | ≥ 15% better than (0.72, 0) | Otherwise the ball-of-foot estimate stands |
+| Improvement | residual ≥ 15% lower than at (0.72, 0) (the crank-length term is left out of this ratio) | Otherwise the ball-of-foot estimate stands |
 | Range | *a*\* not at 0.40 or 0.90; 95% range ≤ 0.12 wide | Edge answers and unstable answers aren't trusted |
 
-Confidence is **high** when the 95% range is at most 0.08 wide and the improvement is at least 30%, otherwise **moderate**. On synthetic riders (1.5 px jitter, 22° ankling, both facings), a spindle at (0.62, 0.08) is recovered within 0.01 in *a* and 0.01 in *b*, and (0.55, 0.12) likewise. A spindle at the default 0.72 is correctly not reported as a change. 6 px jitter, 4 s clips, 15 fps and 2° of ankling are all rejected. A 2–3% squashed camera either gets rejected or gets a range that contains the truth.
+Confidence is **high** when the 95% range is at most 0.08 wide and the improvement is at least 30%, otherwise **moderate**. On synthetic riders (60 px crank, 96 px shoe, 1.5 px keypoint jitter, 15 s at 88 rpm, about 22° peak-to-peak ankling, both facings, three noise seeds), a spindle at (0.62, 0.08) is recovered within 0.02 in *a* and 0.02 in *b* (95% range about 0.09 wide, moderate confidence), and (0.55, 0.12) within 0.01. A ±15% error in the millimetre scale moves *a* by at most 0.02. A spindle at the default 0.72 is correctly not reported as a change. 6 px jitter, 4 s clips, 15 fps and almost no ankling (about 4° peak-to-peak) are all rejected. With the camera squashed 2%, the answer is accepted and its range contains the truth; at 3–4% it is rejected. The camera term only covers about ±3% (roughly 14° off square), so a more oblique camera that still passed the other gates could give a biased answer.
 
 **Output** (`biomech.cleat`):
 
@@ -304,7 +304,8 @@ When a result is rejected, `a`, `b` and `offset_mm` are empty and the studio sho
 **Evidence and why it isn't graded.**
 
 - **Convention.** The traditional convention puts the spindle under the ball of the foot.
-- **Paton 2009.** Moving the cleat from the ball of the foot to the arch lowered oxygen use by 2.4% at 60% of peak power, with no change in time-trial performance ([Paton 2009](https://pubmed.ncbi.nlm.nih.gov/20029102/)).
+- **Paton 2009.** Moving the cleat from riders' preferred position to under the arch lowered steady-state oxygen use by 2.4% (±1.1%) at 60% of peak power, with no clear change in 30-minute time-trial power (−1.5% ± 2.9%) ([Paton 2009](https://pubmed.ncbi.nlm.nih.gov/20029102/)).
+- **Bands.** The wording bands (ball of foot about 67–77%, mid-foot 60% or less) are OpenVelo's descriptive choice, not published cut-offs.
 - **Keypoint accuracy.** The foot points are MediaPipe's least accurate ([Bini et al., 2023](https://link.springer.com/article/10.1007/s11332-023-01075-7)).
 - **Not graded.** The value is informational and never changes the score or the plan.
 - **Shoe, not foot.** MediaPipe's heel and toe points sit on the shoe, so the percentage is of shoe length.
@@ -318,7 +319,7 @@ When a result is rejected, `a`, `b` and `offset_mm` are empty and the studio sho
 | tes1 | Not located | 16% wobble; 6% improvement; oval path (axis ratio 0.77) |
 | tes2 | Not located | 10% wobble; 5% improvement; range 78–90% of foot length |
 
-On these clips, the residual falls steadily from heel to toe: the heel point is the noisier one, so the best "spindle" drifts to the toe tip. To give the search a chance, film at 60 fps if you can, side-on and close enough that the shoe is at least ~150 px long, in good light, with the near-side heel visible through the whole stroke.
+On tes1 and testvideo1 the residual falls steadily from heel to toe (the heel point is the noisier one there), so the best "spindle" drifts to the toe tip; on tes2 it bottoms out near 0.75–0.85 but is still twice the 5% limit. To give the search a chance, film side-on, close enough that the shoe is clearly visible, in good light, with the near-side heel in view through the whole stroke.
 
 ## Saddle height, inseam and crank length
 

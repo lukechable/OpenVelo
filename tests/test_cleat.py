@@ -136,11 +136,23 @@ def test_rejects_when_camera_not_side_on():
     assert not out['accepted'] and 'side-on' in out['reason']
 
 
-@pytest.mark.parametrize('squash', [0.98, 0.97])
-def test_slightly_oblique_camera_is_rejected_or_bracketed(squash):
+@pytest.mark.parametrize('squash', [0.98, 0.97, 0.96])
+@pytest.mark.parametrize('seed', [0, 1])
+def test_slightly_oblique_camera_is_rejected_or_bracketed(squash, seed):
     """An oval pedal path can mimic a foot offset: either no answer, or a range that holds the truth."""
-    out = _search(a=0.62, b=0.08, squash=squash)
-    assert (not out['accepted']) or (out['a_ci'][0] <= 0.62 <= out['a_ci'][1])
+    out = _search(a=0.62, b=0.08, squash=squash, seed=seed)
+    tol = cleat.FINE_DA      # one fine-grid step
+    assert (not out['accepted']) or (out['a_ci'][0] - tol <= 0.62 <= out['a_ci'][1] + tol)
+
+
+@pytest.mark.parametrize('scale_err', [0.85, 1.15])
+def test_scale_error_does_not_block_or_bias_much(scale_err):
+    """Body-proportion scales can be ~5-15 % off; the crank-length term is only a tie-breaker."""
+    heel, toe, theta, sid, fps, _ = _rider(a=0.62, b=0.08)
+    out = cleat.search(heel, toe, 1.0, theta, sid, fps, mm_per_px=172.5 / 60.0 * scale_err, crank_mm=172.5,
+                       scale_independent=True)
+    assert out['accepted'], out['reason']
+    assert abs(out['a'] - 0.62) <= 0.03 and out['a_ci'][0] <= 0.62 <= out['a_ci'][1]
 
 
 def test_bootstrap_off_does_not_crash_when_accepted():

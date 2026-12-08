@@ -62,10 +62,11 @@ accurate points (Bini et al., Sport Sci Health 2023), and their errors depend
 on crank angle (the heel is hidden behind the crank and chainstay for part of
 the stroke), which a stroke bootstrap cannot see. Keypoint noise also biases
 the search: a point's jitter is (1-a)^2 var(heel) + a^2 var(toe), so the
-noisier landmark pushes a toward the other one. On the bundled clips the heel
-is the noisier point and the best-fitting "spindle" drifts to the toe tip
-(a = 0.85-0.90) with residuals of 10-16 % of the crank radius; the gates
-reject them.
+noisier landmark pushes a toward the other one. On the bundled clips the
+residuals are 10-16 % of the crank radius and the best-fitting "spindle" sits
+at a = 0.85-0.90 (on tes1 and testvideo1 the residual falls steadily toward
+the toe, i.e. the heel is the noisier point); testvideo2 fails the foot-length
+gate. The gates reject all four.
 
 Gates (heuristics, tuned on synthetic riders and the bundled clips)
 ------------------------------------------------------------------
@@ -133,10 +134,11 @@ BALL_BAND = (0.67, 0.77)      # around the traditional ball-of-foot estimate (0.
 MIDFOOT_MAX = 0.60            # at or behind this: mid-foot / arch region
 
 CONTEXT = ("The traditional convention puts the pedal spindle under the ball of the foot (OpenVelo assumes "
-           f"{100 * DEFAULT_A:.0f}% of the way from heel to toe); mid-foot or arch cleats sit nearer 50-60%. "
-           "In Paton 2009, moving the cleat from the ball of the foot to the arch lowered oxygen use by 2.4% "
-           "at 60% of peak power, with no change in time-trial performance. Informational only, never graded: "
-           "the foot points are the least accurate pose keypoints (Bini 2023).")
+           f"{100 * DEFAULT_A:.0f}% of the way from heel to toe). In Paton 2009, moving the cleat from riders' "
+           "preferred position to under the arch lowered steady-state oxygen use by 2.4% at 60% of peak power, "
+           "with no clear change in 30-minute time-trial power. OpenVelo's wording bands (ball of foot about "
+           "67-77%, mid-foot 60% or less) are descriptive, not published cut-offs. Informational only, never "
+           "graded: the foot points are the least accurate pose keypoints (Bini 2023).")
 
 
 def _f(v, nd=3):
@@ -387,7 +389,9 @@ def search(heel, toe, fwd, theta, stroke_id, fps, mm_per_px=None, crank_mm=None,
     if best is None:
         return _empty("No pedal circle could be fitted to the foot.", diag)
     a, b, score, resid, circ = best
-    improvement = (base[0] - score) / base[0] if base[0] > 0 else 0.0
+    # Judge the gain on the geometric residual alone: the crank-length term is a tie-breaker and
+    # would otherwise dilute the ratio whenever the scale is a few % off (blur shrinks shoe circles).
+    improvement = (base[1] - resid) / base[1] if base[1] > 0 else 0.0
     axis = _axis_ratio(scorer.points(DEFAULT_A, DEFAULT_B), base[2])
 
     # Uncertainty: stroke bootstrap + camera-angle sensitivity
