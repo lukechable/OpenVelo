@@ -53,6 +53,9 @@ MP_MAP = {
     25: 'left_knee', 26: 'right_knee', 27: 'left_ankle', 28: 'right_ankle',
     29: 'left_heel', 30: 'right_heel', 31: 'left_toe', 32: 'right_toe',
 }
+# Hand points (BlazePose 17-20: pinky and index knuckles) for the side-view wrist
+# angle in src/extended.py. RTMPose Halpe-26 and COCO-17 have no hand points.
+MP_MAP.update({17: 'left_pinky', 18: 'right_pinky', 19: 'left_index', 20: 'right_index'})
 
 HALPE26_MAP = {
     0: 'nose', 1: 'left_eye', 2: 'right_eye', 3: 'left_ear', 4: 'right_ear',

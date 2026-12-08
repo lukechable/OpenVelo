@@ -1108,3 +1108,12 @@ dialog::backdrop { background: var(--color-backdrop); backdrop-filter: blur(4px)
 .hud-chip.hud-watch .k { color: var(--color-watch); }
 .hud-chip.hud-fix .k { color: var(--color-fix); }
 .btn[aria-busy="true"] { opacity: 0.6; cursor: progress; }
+
+/* More measurements (js/extended.js) */
+.extended-body { display: grid; gap: var(--s-4); }
+.posture-checks.extended-drift { grid-template-columns: minmax(0, 1fr); }
+.extended-help summary { font-size: 0.8125rem; color: var(--color-text-secondary); cursor: pointer; list-style: none; display: inline-flex; gap: 4px; align-items: center; min-height: 28px; }
+.extended-help summary::-webkit-details-marker { display: none; }
+.extended-help summary .icon { width: 14px; height: 14px; transition: rotate var(--dur-fast) ease-out; }
+.extended-help[open] summary .icon { rotate: 90deg; }
+.extended-help p { font-size: 0.8125rem; color: var(--color-text-secondary); margin-top: var(--s-1); text-wrap: pretty; }

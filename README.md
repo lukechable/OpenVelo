@@ -32,6 +32,7 @@ OpenVelo is an independent open-source project and is not affiliated with MyVelo
 - **Measured angles with confidence.** Knee extension and bend, hip, torso, shoulder and elbow, each reported with a 95% range.
 - **A ranked adjustment plan.** Saddle height is given in millimetres when your height is known. A **saddle-height simulator** lets you preview the effect of each change.
 - **Interactive report.** Your video plays with the skeleton, joint angles, crank, a tracked pedal box and your back contour (green, amber or red by roundness) drawn on top. The pedal-stroke chart and the posture charts are synced to playback.
+- **More measurements.** Ankle angle and heel drop at 3 o'clock and at the bottom of the stroke, neck angle against your back, wrist bend, hip sway, stroke-to-stroke cadence variation, crank-speed smoothness, and a consistency check that shows whether your knee, hip, torso or back changed over the clip. They're informational: none of them changes your score. See [More measurements](#11-more-measurements-informational).
 - **Back & posture charts.** Hip and shoulder vertical displacement, a back roundness map, the average back shape of every pedal stroke, and stroke timing (average, fastest, slowest). Click a chart to jump the video there. All of it is in the PDF too.
 - **Analysis video export.** One click on **Export video** renders a side-by-side MP4: your ride with skeleton, back contour and pedal box, next to a live panel that fills in as you pedal (displacement, roundness map, back shape per stroke, stroke timing and a per-stroke back verdict). Ready to share or send to a coach.
 - **History and comparison.** Every fit is saved, so you can compare before and after each adjustment. Export any fit as a PDF.
@@ -217,6 +218,34 @@ Each fit is graded Good, Fair or Poor from:
 
 Poor captures get specific advice on how to re-film.
 
+### 11. More measurements (informational)
+
+These come from data the pipeline already has (implemented in [`src/extended.py`](src/extended.py)). None of them has an established, evidence-based target for 2D video, so they are reported, not graded. They never change the fit score, the posture score or the plan.
+
+| Measurement | Definition | Evidence and why it isn't graded |
+| --- | --- | --- |
+| Ankle at 3 o'clock / bottom | $\angle(\text{knee}, \text{ankle}, \text{toe})$ from the ankle's crank-angle model at θ = 90° and 180°, with a stroke-bootstrap 95% range | Bike-fit targets for the ankle at BDC are expert opinion: 5–15° plantarflexion (Burt, *Bike Fit*, 2014) and about 13° (de Vey Mestdagh, 1998), both as cited in bike-fit reviews. Healthy adults move the ankle through 26.9 ± 10.5° while pedalling ([Yum et al., 2021](https://doi.org/10.1186/s12891-021-04905-2)). Those use plantarflexion from neutral, not this inner angle, and the foot is MediaPipe's least accurate point ([Bini et al., 2023](https://link.springer.com/article/10.1007/s11332-023-01075-7)). |
+| Heel drop | Tilt of the heel → toe line from level, from its own crank-angle model at 90° and 180°; shown as "heel down" or "toe down" | Classic ankling descriptions have the foot roughly level at 3 o'clock and toe-down near the bottom ([Mercer, 1970](https://d.lib.msu.edu/etd/14442)), but riders vary widely and there's no accepted target. |
+| Neck vs back | Signed angle from the hip → shoulder line to the shoulder → ear line, as the harmonic mean $a_0$. 0° means ear, shoulder and hip line up (the plumb-line alignment of neutral standing posture); + means the head is raised relative to the back. Also shown: the ear line's angle above level. | No cycling-specific neck threshold has been published. For context: active neck extension in young adults is about 59 ± 10° (Apti et al., 2023, n = 300); ISO 11226 treats sustained neck extension as undesirable; and TT riders extend the neck to see the road ([Matthys et al., 2023](https://doi.org/10.3390/app13053274)). |
+| Wrist bend | Signed angle between elbow → wrist and wrist → hand, where the hand point is the midpoint of MediaPipe's index and pinky knuckles. The hand is taken from whichever raw wrist is nearest the identity-tracked wrist. MediaPipe only; skipped when hand points are missing, cover under half the frames, or are implausibly sized. | Clinical advice is to keep wrists "relatively neutral" against ulnar-nerve strain ([Physiopedia: Cyclist's palsy](https://www.physio-pedia.com/Cyclist%27s_palsy)), but there's no degree threshold. The side view shows true extension only with palms down (tops, aero extensions). |
+| Hip sway | Fore–aft peak-to-peak of the periodic part of hip position (harmonic fit, mm) | No target. It sits beside hip rock in the Pedalling card. |
+| Cadence variation | Coefficient of variation of whole-revolution durations, timed from interpolated 360° crossings of the unwrapped crank angle (not frame-counted), plus the slowest and fastest stroke in rpm | No target. It describes how steady the clip was. |
+| Crank speed swing | Raw crank angle from the circle fit (not the smoothed phase), central-difference speed, and a Huber harmonic model of speed against crank angle. Uniformity = (max − min) / mean of the 2-harmonic curve, plus the slowest sector (dead spot). | Within-stroke speed depends on coordination and on trainer and drivetrain inertia ([Favero et al., 2018](https://media.dcrainmaker.com/images/2018/05/Influence-of-Angular-Velocity-of-Pedaling-on-the-Accuracy-of-the-Measurement-of-Cyclist-Power.pdf); critique: [arXiv:2406.10084](https://arxiv.org/abs/2406.10084)). Foot-keypoint noise easily swamps it, so a reliability gate applies (below). |
+| Consistency drift | Per stroke: the whole-clip model's statistic plus that stroke's median residual near the extreme (±60° of crank angle), for knee extension, closed hip and torso, plus the per-stroke back roundness. A Theil–Sen line through those values gives the total change over the clip; resampling strokes (B = 400) gives a 95% range. | Kinematics change by the end of a test to exhaustion ([Bini et al., 2010](https://pubmed.ncbi.nlm.nih.gov/19028111/)), and a fit should account for fatigue and effort ([Holliday & Swart, 2022](https://pubmed.ncbi.nlm.nih.gov/34798992/)). A 20–45 s clip mostly shows settling in, so this is labelled consistency, not fatigue. |
+
+**Heuristic rules** (labelled as such in the code):
+
+- **Drift.** It needs at least 9 whole strokes. A change is flagged **Changed** only when its 95% range excludes zero **and** it exceeds 3° (2 percentage points for back roundness). A real effect has to be both beyond noise and big enough to matter. To see fatigue, film the end of a long interval.
+- **Crank speed swing.** It's shown only when:
+  - the 3rd- and 4th-harmonic content is under half the 1st and 2nd (real dead spots are 1× and 2× per revolution; foot-tracking jitter adds 3× and 4×);
+  - the swing is at most 30%;
+  - its stroke-bootstrap 95% range is narrower than the value.
+
+  On synthetic tests, constant cadence reads under 1%, a 10% slow-down at top and bottom dead centre reads 20 ± 1.5%, and 2 px of foot jitter stays under 5%. On the bundled phone clips the gate correctly reports "not resolvable": the raw swing reads 19–56% with strong 3×/4× content.
+- **Ankle and heel drop** are hidden for the Ultralytics engine without custom foot weights, because its foot is synthesised from the shank.
+
+Fits saved before these measurements still open. Ankle and heel values are read from the stored stroke curves; analyse the video again to add the rest.
+
 ## Back & posture
 
 ![Back & posture card](assets/screenshots/posture.png)
@@ -283,6 +312,7 @@ app.py                      Launches the studio (FastAPI + Uvicorn)
 src/
   kinematics.py             Leg tracking, crank angle, Fourier models, bootstrap CIs
   posture.py                Back contour from the silhouette, roundness, posture checks
+  extended.py               More measurements: ankle, heel drop, neck, wrist, smoothness, drift
   video_export.py           Side-by-side analysis video (ride + live posture panel)
   engine.py                 Video/photo analysis pipeline and scoring
   pose_backends.py          MediaPipe and RTMPose adapters

@@ -17,6 +17,7 @@ from src import fit_profiles as fp  # noqa: E402
 from src import pose_backends as pb  # noqa: E402
 from src import kinematics as kin  # noqa: E402
 from src import posture  # noqa: E402
+from src import extended  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
@@ -445,6 +446,7 @@ def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
         'rider': {'crank_mm': crank_mm, 'height_cm': rider_height_cm},
         'posture': post,
     }
+    res['extended'] = _extended(kin_res, raw_frames, backend, post)
     report(0.97, "Reading back shape", 'report')
     if post:
         res['snapshots']['posture'] = {'title': 'Back & posture analysis', 'angles': {},
@@ -452,6 +454,17 @@ def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
     score_result(res, profile_key, flexibility, pains)
     report(1.0, "Done", 'report')
     return res
+
+
+def _extended(kin_res, raw_frames, backend, post):
+    """'More measurements' (src/extended.py). Purely additive: a failure here never fails the fit."""
+    synthetic_feet = backend == 'yolo-pose' and os.environ.get('OPENVELO_YOLO_MODEL') is None
+    try:
+        return extended.compute(kin_res, raw_frames, synthetic_feet=synthetic_feet, post=post)
+    except Exception:  # pragma: no cover - defensive
+        import logging
+        logging.getLogger(__name__).exception("Extended metrics failed")
+        return None
 
 
 def _back_profile(mask, raw, facing):
