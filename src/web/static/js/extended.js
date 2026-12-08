@@ -61,6 +61,8 @@ export function renderExtended(card, d) {
   card.hidden = d.mode !== "video";
   if (card.hidden) return;
   const ext = d.extended || null;
+  // Key absent: saved before these measurements. Key null: no pedal-stroke model this time.
+  const legacy = !("extended" in d);
   const ankle = ext ? ext.ankle : ankleFromCurves(d);
   const kv = (label, value, sub) => h("div", { class: "readout" },
     h("div", { class: "readout-label" }, label), h("div", { class: "readout-value" }, value), h("div", { class: "readout-sub" }, sub || ""));
@@ -81,7 +83,8 @@ export function renderExtended(card, d) {
         sm?.reliable ? `slowest near ${Math.round(sm.dead_spot_at)}°` : "not resolvable here"));
   }
   const notes = [];
-  if (!ext) notes.push("Analyse this video again to add neck, wrist, cadence and consistency measurements.");
+  if (!ext && legacy) notes.push("Analyse this video again to add neck, wrist, cadence and consistency measurements.");
+  else if (!ext) notes.push("These need a modelled pedal stroke. Film with the near foot and pedal visible all the way round.");
   else {
     if (sm && !sm.reliable && sm.reason) notes.push(`Crank speed: ${sm.reason}`);
     if (why.wrist) notes.push(`Wrist: ${why.wrist}`);

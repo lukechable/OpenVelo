@@ -108,6 +108,30 @@ def test_smoothness_noise_floor_with_foot_jitter():
     assert sm['uniformity_pct'] < 5.0
 
 
+@pytest.mark.parametrize('qx, tilt', [(0.9, 0.0), (0.8, 30.0)])
+def test_smoothness_ignores_oblique_camera_ellipse(qx, tilt):
+    # Camera a little off side-on: the pedal circle is seen as an ellipse. Angles measured
+    # around a circle then speed up and slow down 2x per revolution with no real change in
+    # crank speed; the ellipse must be normalised away rather than reported as dead spots.
+    theta_unw, t = _crank_angle_series(mod=0.0)
+    pts = _ball_points(theta_unw, centre=(0.0, 0.0))
+    pts[:, 0] *= qx
+    a = np.radians(tilt)
+    pts = pts @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]]) + [300.0, 400.0]
+    circ = kin.fit_circle_robust(pts)
+    raw = ext.crank_angle_normalised(pts, circ, 1.0)
+    sm = ext.smoothness_metrics(raw, t, _stroke_ids(theta_unw))
+    assert sm['uniformity_pct'] < 2.0
+    # ...while a real dead-spot pattern on an oblique view is still recovered
+    theta_unw, t = _crank_angle_series(mod=-0.10)
+    pts = _ball_points(theta_unw, centre=(0.0, 0.0))
+    pts[:, 0] *= qx
+    pts = pts @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]]) + [300.0, 400.0]
+    raw = ext.crank_angle_normalised(pts, kin.fit_circle_robust(pts), 1.0)
+    sm = ext.smoothness_metrics(raw, t, _stroke_ids(theta_unw))
+    assert abs(sm['uniformity_pct'] - 20.0) < 2.0
+
+
 def test_cadence_variation_from_interpolated_crossings():
     theta_unw, t = _crank_angle_series(seconds=12, rpm=90)
     cad = ext.cadence_metrics(theta_unw % 360, t)

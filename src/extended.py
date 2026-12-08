@@ -25,7 +25,7 @@ Evidence base (also summarised in README, "More measurements")
   ~13 deg (de Vey Mestdagh, 1998), both as cited in reviews of bike-fit
   methods. Healthy adults show a sagittal ankle range of motion of
   26.9 +/- 10.5 deg while pedalling (Yum et al., BMC Musculoskelet Disord
-  2021;22:1044, https://doi.org/10.1186/s12891-021-04905-2). Those sources use
+  2021, https://doi.org/10.1186/s12891-021-04905-2). Those sources use
   plantarflexion from neutral, not our inner (knee, ankle, toe) angle, and
   MediaPipe's foot points are its least accurate (Bini et al., Sport Sci
   Health 2023, https://link.springer.com/article/10.1007/s11332-023-01075-7),
@@ -37,8 +37,7 @@ Evidence base (also summarised in README, "More measurements")
 * Neck. No cycling-specific neck-angle threshold has been published. For
   context only: active cervical extension in healthy young adults is
   ~59 +/- 10 deg (two-arm goniometer, n=300; Apti et al., J Turk Spinal Surg
-  2023), static-posture ergonomics (ISO 11226:2000) treats sustained neck
-  extension as undesirable, and TT riders extend the neck to look up the road
+  2023), and TT riders extend the neck to look up the road
   (Matthys et al., Appl Sci 2023;13:3274, https://doi.org/10.3390/app13053274).
   Descriptive only.
 * Wrist. Clinical advice is to keep the wrist "relatively neutral" to limit
@@ -48,9 +47,11 @@ Evidence base (also summarised in README, "More measurements")
   palms-down grips (tops, aero extensions). Descriptive only.
 * Smoothness. Crank speed within a revolution depends on coordination and on
   drivetrain/trainer inertia (low-inertia trainers exaggerate it); see the
-  power-meter discussion in Favero et al. (2018) and its critique
+  power-meter white paper "Influence of Angular Velocity of Pedaling on the
+  Accuracy of the Measurement of Cyclist Power" (2018) and its critique
   (arXiv:2406.10084). No norm exists. Phone-video foot tracking is noisy
-  enough to swamp the real signal, so the value is only shown when it passes
+  enough to swamp the real signal, so the pedal path's ellipse is normalised
+  first (`crank_angle_normalised`) and the value is only shown when it passes
   a reliability gate (see `smoothness_metrics`).
 * Drift. Kinematics change by the end of a test to exhaustion (Bini et al.,
   J Electromyogr Kinesiol 2010;20:102-107, https://pubmed.ncbi.nlm.nih.gov/19028111/),
@@ -253,6 +254,77 @@ def wrist_metrics(frames, tracks, theta, stroke_id, fwd, fps):
 # --------------------------------------------------------------------------- #
 # 4. Pedalling smoothness and cadence variation
 # --------------------------------------------------------------------------- #
+@kin._quiet
+def fit_ellipse(pts):
+    """
+    Direct least-squares ellipse fit (Fitzgibbon, Pilu & Fisher 1999).
+    Returns (centre (2,), A (2x2)) with (p - c)^T A (p - c) = 1, or None.
+    """
+    pts = np.asarray(pts, float)
+    if len(pts) < 10:
+        return None
+    m = pts.mean(axis=0)
+    s = float(pts.std(axis=0).mean()) or 1.0
+    x, y = (pts[:, 0] - m[0]) / s, (pts[:, 1] - m[1]) / s
+    D = np.column_stack([x * x, x * y, y * y, x, y, np.ones_like(x)])
+    S = D.T @ D
+    try:
+        T = -np.linalg.solve(S[3:, 3:], S[:3, 3:].T)
+        M = S[:3, :3] + S[:3, 3:] @ T
+        M = np.array([M[2] / 2, -M[1], M[0] / 2])
+        _, vec = np.linalg.eig(M)
+        vec = np.real(vec)
+        cond = 4 * vec[0] * vec[2] - vec[1] ** 2
+        if not (cond > 0).any():
+            return None
+        a1 = vec[:, int(np.argmax(cond > 0))]
+        a, b, c = a1
+        d, e, f = T @ a1
+        Q = np.array([[a, b / 2], [b / 2, c]])
+        cen = np.linalg.solve(2 * Q, [-d, -e])
+        k = cen @ Q @ cen - f
+        A = Q / k
+    except np.linalg.LinAlgError:
+        return None
+    if not np.all(np.isfinite(A)) or np.any(np.linalg.eigvalsh(A) <= 0):
+        return None
+    return m + s * cen, A / s ** 2
+
+
+def crank_angle_normalised(pts, circ, fwd, info=None):
+    """
+    Crank angle of the ball-of-foot path after mapping its ellipse back to a circle.
+
+    A camera slightly off side-on (or lens/perspective) shows the pedal circle as an
+    ellipse; angles measured around a circle then run fast and slow twice per
+    revolution although the crank turns steadily, which would read as fake dead spots.
+    The ellipse (fitted to the circle fit's inliers) is whitened to a circle first.
+    Falls back to the plain circle angle when no plausible ellipse is found.
+    info (dict, optional) receives 'axis_ratio' (minor/major, 1 = round).
+    """
+    pts = np.asarray(pts, float)
+    base = kin.crank_angle(pts, circ['cx'], circ['cy'], fwd)
+    ok = np.all(np.isfinite(pts), axis=1)
+    if ok.sum() < 20:
+        return base
+    p = pts[ok]
+    res = np.hypot(p[:, 0] - circ['cx'], p[:, 1] - circ['cy']) - circ['r']
+    mad = 1.4826 * np.median(np.abs(res - np.median(res))) or 1e-6
+    fit = fit_ellipse(p[np.abs(res - np.median(res)) <= 3 * mad])
+    if fit is None:
+        return base
+    cen, A = fit
+    ev, V = np.linalg.eigh(A)
+    ratio = float(np.sqrt(ev.min() / ev.max()))
+    if info is not None:
+        info['axis_ratio'] = ratio
+    if ratio < 0.6 or np.hypot(*(cen - [circ['cx'], circ['cy']])) > 0.5 * circ['r']:
+        return base     # not a believable pedal ellipse: keep the circle angle
+    W = V @ np.diag(np.sqrt(ev)) @ V.T
+    q = (pts - cen) @ W.T
+    return kin.crank_angle(q, 0.0, 0.0, fwd)
+
+
 def angular_velocity(theta_raw, times):
     """Central-difference crank speed (deg/s) from a crank angle series; NaN at gaps."""
     unw = kin._unwrap_deg(np.asarray(theta_raw, float))
@@ -513,8 +585,11 @@ def compute(kin_res, frames, synthetic_feet=False, post=None):
     circ = der.get('crank_fit') or {}
     out['smoothness'] = None
     if circ.get('ok') and not synthetic_feet:
-        raw_theta = kin.crank_angle(tracks['ball'], circ['cx'], circ['cy'], fwd)
+        info = {}
+        raw_theta = crank_angle_normalised(tracks['ball'], circ, fwd, info)
         out['smoothness'] = smoothness_metrics(raw_theta, times, stroke_id)
+        if out['smoothness'] is not None:
+            out['smoothness']['axis_ratio'] = _f(info.get('axis_ratio'), 3)
     if out['smoothness'] is None:
         out['unavailable']['smoothness'] = 'Needs a clear pedal circle (the near foot visible all the way round).'
     out['cadence'] = cadence_metrics(theta, times)
