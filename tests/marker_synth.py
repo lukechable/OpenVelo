@@ -94,7 +94,7 @@ def _limb(img, a, b, bgr, w):
 
 
 def render(i, colour='green', landmarks=('hip', 'knee', 'ankle'), distractor=None, far_dots=False,
-           drop=(), rng=None):
+           drop=(), rng=None, dot_r=DOT_R):
     """One BGR frame and the painted marker positions."""
     theta, near, far = body(i)
     yy, xx = np.mgrid[0:H, 0:W]
@@ -116,7 +116,7 @@ def render(i, colour='green', landmarks=('hip', 'knee', 'ankle'), distractor=Non
     bgr = DOT_BGR.get(colour)
     if far_dots and bgr:
         for lm, p in marker_points(far, ('knee',)).items():
-            _dot(img, p, bgr)
+            _dot(img, p, bgr, dot_r)
     # torso, arm, head
     _limb(img, near['hip'], near['shoulder'], (60, 40, 150), 30)
     _limb(img, near['shoulder'], near['elbow'], (110, 140, 190), 11)
@@ -130,15 +130,15 @@ def render(i, colour='green', landmarks=('hip', 'knee', 'ankle'), distractor=Non
         for lm, p in marker_points(near, landmarks).items():
             if lm in drop:
                 continue
-            _dot(img, p, bgr)
+            _dot(img, p, bgr, dot_r)
             painted[lm] = p
         if distractor is not None:
-            _dot(img, distractor, bgr)
+            _dot(img, distractor, bgr, dot_r)
     return img, painted, theta, near, far
 
 
 def synth_clip(path, seconds=6.0, colour='green', landmarks=('hip', 'knee', 'ankle'), distractor=None,
-               far_dots=False, drop_rate=0.0, seed=3):
+               far_dots=False, drop_rate=0.0, seed=3, dot_r=DOT_R):
     """
     Write a small MJPG clip and return its ground truth:
     {'markers': {lm: (N,2)} painted centres (NaN where dropped), 'knee_angle': (N,) from the painted
@@ -153,7 +153,7 @@ def synth_clip(path, seconds=6.0, colour='green', landmarks=('hip', 'knee', 'ank
     thetas = np.zeros(n)
     for i in range(n):
         drop = tuple(lm for lm in landmarks if drop_rate and lm == 'knee' and rng.random() < drop_rate)
-        img, painted, theta, near, _ = render(i, colour, landmarks, distractor, far_dots, drop, rng)
+        img, painted, theta, near, _ = render(i, colour, landmarks, distractor, far_dots, drop, rng, dot_r)
         vw.write(img)
         full = marker_points(near, ('hip', 'knee', 'ankle'))
         knee_ang[i] = angle(full['hip'], full['knee'], full['ankle'])

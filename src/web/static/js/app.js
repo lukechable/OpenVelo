@@ -1216,7 +1216,12 @@ async function openCompare() {
       ? h("p", { class: "field-error", style: "margin-bottom: var(--s-3)" }, icon("triangle-alert", "icon icon-sm"),
           `These fits used different pose engines (${other.backend_name} and ${d.backend_name}), which place joints slightly differently. Compare fits made with the same engine.`)
       : "";
-    $("#compare-table").replaceChildren(note, h("table", { class: "data-table compare-table" },
+    const mkThis = !!d.markers?.used_as_primary, mkOther = !!other.markers?.used_as_primary;
+    const mkNote = mkThis !== mkOther
+      ? h("p", { class: "field-error", style: "margin-bottom: var(--s-3)" }, icon("triangle-alert", "icon icon-sm"),
+          `Only ${mkThis ? "this" : "the earlier"} fit measured the knee and hip from stickers, so part of the change is the sticker vs markerless offset. Compare fits made the same way.`)
+      : "";
+    $("#compare-table").replaceChildren(note, mkNote, h("table", { class: "data-table compare-table" },
       h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Angle"), h("th", { scope: "col" }, "Earlier"), h("th", { scope: "col" }, "This fit"), h("th", { scope: "col" }, "Change"))),
       h("tbody", {}, h("tr", {}, h("th", { scope: "row" }, "Fit score"), h("td", {}, other.score ?? "–"), h("td", {}, d.score ?? "–"), h("td", {}, d.score != null && other.score != null ? `${d.score - other.score > 0 ? "+" : ""}${d.score - other.score}` : "–")), rows)));
     // Left vs right: one side-view video fit of each leg (the sample fit is a different rider)
