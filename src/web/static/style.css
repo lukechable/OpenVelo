@@ -1181,6 +1181,8 @@ dialog::backdrop { background: var(--color-backdrop); backdrop-filter: blur(4px)
 .marker-status.warn .icon { color: var(--color-watch); }
 .marker-kv { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
 .marker-table td, .marker-table th { white-space: nowrap; }
+.marker-table td:first-child { white-space: normal; min-width: 7.5em; }
+.marker-table th, .marker-table td { padding-inline: 6px; }
 .marker-table td:not(:first-child), .marker-table th:not(:first-child) { text-align: end; }
 .marker-table tr.muted td { color: var(--color-text-muted); }
 .marker-badge { height: 20px; font-size: 0.6875rem; margin-inline-start: 4px; }
