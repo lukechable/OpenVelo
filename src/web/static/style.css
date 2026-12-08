@@ -836,6 +836,10 @@ legend { padding: 0; }
 /* Compare */
 .compare-table td.delta-good { color: var(--color-ok); }
 .compare-table td.delta-bad { color: var(--color-fix); }
+.compare-lr { margin-top: var(--s-6); display: grid; gap: var(--s-3); }
+.compare-lr .t-caption { margin: 0; }
+.readout-label.readout-label-wrap { white-space: normal; }
+.metrics-note { margin-top: var(--s-3); }
 
 /* ------------------------------------------------------------------ */
 /* Dialogs                                                             */

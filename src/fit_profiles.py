@@ -120,6 +120,59 @@ FLEXIBILITY = {
     "flexible": {"label": "Flexible", "help": "Palms reach the floor"},
 }
 
+# Effort while filming. Knee targets come from Swart & Holliday 2019 (knee flexion at BDC: 33-43 deg at
+# low effort, 30-40 deg at high effort, i.e. 137-147 / 140-150 deg in OpenVelo's convention) plus
+# Millour et al. 2019 (BDC reads ~3 deg more flexed than peak extension). Easy/steady keep the
+# established 140-150 deg peak-extension target; hard shifts it up 3 deg (143-153 deg). That hard
+# band is *derived* from those two papers, not a directly published range.
+EFFORTS = {
+    "easy": {"label": "Easy", "help": "Recovery or easy endurance pace", "bdc_band": "low"},
+    "steady": {"label": "Steady (tempo)", "help": "Your normal working effort on a ride", "bdc_band": "low"},
+    "hard": {"label": "Hard", "help": "Threshold, race pace or intervals", "bdc_band": "high"},
+}
+DEFAULT_EFFORT = "steady"
+HARD_EFFORT_KNEE_SHIFT = 3
+# Knee angle at bottom dead centre (180 deg crank), Swart & Holliday 2019. Context only, never graded.
+KNEE_BDC_BANDS = {"low": (137, 147), "high": (140, 150)}
+KNEE_BDC_SOURCE = "Swart & Holliday 2019"
+HARD_EFFORT_NOTE = ("Hard effort while filming: knee-extension target raised 3°. Derived from Swart & Holliday "
+                    "2019's effort-specific knee bands at the bottom of the stroke plus Millour 2019's ~3° gap "
+                    "between the bottom and peak extension; not a directly published range.")
+
+# The ± on each angle is precision (stroke bootstrap). Typical systematic error of 2D markerless video
+# against 3D motion capture is roughly this many degrees: knee angles differ by ~2 deg 2D vs 3D
+# (Fonda 2014) and MediaPipe vs markers by 3-9 deg across hip, knee and ankle (Bini 2023). Shown as a
+# note only: it never changes a status.
+ACCURACY_DEG = (3, 5)
+ACCURACY_SOURCES = "Fonda 2014; Bini 2023"
+
+
+def accuracy_note(acc=ACCURACY_DEG):
+    """One-line precision vs accuracy note for the measurements card and the PDF."""
+    lo, hi = acc
+    return (f"± is precision: how consistent the angle is across your pedal strokes. Accuracy against 3D motion "
+            f"capture is typically about ±{lo:g}–{hi:g}° for 2D video ({ACCURACY_SOURCES}), so compare your own "
+            "fits filmed the same way rather than chasing single degrees.")
+
+
+def check_effort(effort):
+    """Normalised effort key, or None when unknown. Empty/missing means the default (steady)."""
+    key = (effort or DEFAULT_EFFORT).strip().lower() if isinstance(effort, str) or effort is None else None
+    return key if key in EFFORTS else None
+
+
+def effort_targets(effort=DEFAULT_EFFORT):
+    """Effort context stored with a side-view result: the knee-at-BDC reference band (ungraded)."""
+    effort = check_effort(effort) or DEFAULT_EFFORT
+    band = EFFORTS[effort]["bdc_band"]
+    return {
+        "effort": effort, "label": EFFORTS[effort]["label"],
+        "knee_bdc": list(KNEE_BDC_BANDS[band]), "knee_bdc_effort": band, "knee_bdc_source": KNEE_BDC_SOURCE,
+        "knee_ext_shift": HARD_EFFORT_KNEE_SHIFT if effort == "hard" else 0,
+        "derived": effort == "hard",
+    }
+
+
 PAINS = {
     "knee_front": "Front of knee",
     "knee_back": "Back of knee",
@@ -131,12 +184,13 @@ PAINS = {
 }
 
 
-def personalize(profile_key, flexibility="average", pains=()):
+def personalize(profile_key, flexibility="average", pains=(), effort=DEFAULT_EFFORT):
     """
     Shift the discipline's target ranges for the rider (MyVeloFit-style).
 
     Less flexible riders need a more open hip and a more upright torso; pain
-    points bias the window toward the side that unloads the sore area.
+    points bias the window toward the side that unloads the sore area; a hard
+    effort while filming raises the knee-extension window (see EFFORTS).
     Returns (ranges, notes) where notes explain each shift.
     """
     ranges = {k: list(v) for k, v in PROFILES[profile_key]["ranges"].items()}
@@ -154,6 +208,10 @@ def personalize(profile_key, flexibility="average", pains=()):
         shift("hip_closed", -3, -3)
         shift("torso", -3, -3)
         notes.append("Good flexibility: hip and torso targets lowered by 3°.")
+
+    if check_effort(effort) == "hard":
+        shift("knee_ext", HARD_EFFORT_KNEE_SHIFT, HARD_EFFORT_KNEE_SHIFT)
+        notes.append(HARD_EFFORT_NOTE)
 
     pains = set(pains or ())
     if "knee_front" in pains:

@@ -139,14 +139,25 @@ def resolve_backend(backend):
     return backend
 
 
-def score_result(res, profile_key, flexibility='average', pains=()):
-    """(Re)compute ranges, statuses, score and recommendations for a result dict in place."""
-    ranges, notes = fp.personalize(profile_key, flexibility, pains)
+def score_result(res, profile_key, flexibility='average', pains=(), effort=None):
+    """
+    (Re)compute ranges, statuses, score and recommendations for a result dict in place.
+
+    effort: 'easy' | 'steady' | 'hard' while filming (fp.EFFORTS). None keeps the stored
+    rider.effort (older fits have none: steady).
+    """
+    if effort is None:
+        effort = (res.get('rider') or {}).get('effort')
+    effort = fp.check_effort(effort) or fp.DEFAULT_EFFORT
+    ranges, notes = fp.personalize(profile_key, flexibility, pains, effort)
     metrics = res['metrics']
     bio = res.get('biomech') or {}
     res['profile'] = profile_key
     res['profile_name'] = fp.PROFILES[profile_key]['name']
-    res['rider'] = dict(res.get('rider') or {}, flexibility=flexibility, pains=list(pains or ()))
+    res['rider'] = dict(res.get('rider') or {}, flexibility=flexibility, pains=list(pains or ()), effort=effort)
+    res['effort_targets'] = fp.effort_targets(effort)
+    # Precision (the ± values) vs accuracy: a note for the UI/PDF only, never used for grading
+    res['accuracy_deg'] = list(fp.ACCURACY_DEG)
     res['ranges'] = {k: list(v) for k, v in ranges.items()}
     res['range_notes'] = notes
     res['statuses'] = {k: fp.status_for(metrics.get(k), ranges[k]) for k in fp.METRICS}
@@ -194,7 +205,7 @@ def set_measurements(res, inseam_cm=None, bike=None):
 
 def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
                   target_fps=30, max_seconds=45, max_width=1280, backend='auto', crank_mm=172.5, rider_height_cm=None,
-                  flexibility='average', pains=(), inseam_cm=None, bike=None):
+                  flexibility='average', pains=(), inseam_cm=None, bike=None, effort=None):
     """
     Analyse a side-on cycling video.
 
@@ -473,7 +484,7 @@ def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
         res['snapshots']['posture'] = {'title': 'Back & posture analysis', 'angles': {},
                                        'jpg': _to_jpeg(posture_panel(res), width=1400, quality=88)}
     set_measurements(res, inseam_cm, bike)
-    score_result(res, profile_key, flexibility, pains)
+    score_result(res, profile_key, flexibility, pains, effort)
     report(1.0, "Done", 'report')
     return res
 
@@ -568,7 +579,7 @@ def load_image(path_or_bytes):
 
 def analyze_image(path_or_bytes, profile_key=fp.DEFAULT_PROFILE, crank_position='auto',
                   max_width=1600, backend='auto', flexibility='average', pains=(), inseam_cm=None, bike=None,
-                  crank_mm=None):
+                  crank_mm=None, effort=None):
     """
     Analyse a single side-on photo.
 
@@ -613,7 +624,7 @@ def analyze_image(path_or_bytes, profile_key=fp.DEFAULT_PROFILE, crank_position=
         warnings.append("Couldn't see the leg clearly (hip / knee / ankle).")
     warnings.append("A photo represents a static snapshot. For dynamic pedalling biomechanics, upload a 10–30s video.")
 
-    ranges, _ = fp.personalize(profile_key, flexibility, pains)
+    ranges, _ = fp.personalize(profile_key, flexibility, pains, fp.check_effort(effort) or fp.DEFAULT_EFFORT)
     statuses = {k: fp.status_for(v, ranges[k]) for k, v in metrics.items()}
     vis = img.copy()
     draw_overlay(vis, lm, angles, statuses)
@@ -638,7 +649,7 @@ def analyze_image(path_or_bytes, profile_key=fp.DEFAULT_PROFILE, crank_position=
     if crank_mm:
         res['rider'] = {'crank_mm': crank_mm}
     set_measurements(res, inseam_cm, bike)
-    return score_result(res, profile_key, flexibility, pains)
+    return score_result(res, profile_key, flexibility, pains, effort)
 
 
 def save_snapshots(result, out_dir):

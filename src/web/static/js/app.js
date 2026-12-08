@@ -16,7 +16,7 @@ import { renderBikeCard } from "./bikefit.js";
 const app = {
   config: null,
   demo: null,
-  wizard: { profile: null, flexibility: "average", pains: new Set(), file: null, sample: null, view: "side" },
+  wizard: { profile: null, flexibility: "average", effort: "steady", pains: new Set(), file: null, sample: null, view: "side" },
   fit: null,          // current session data
   player: null,       // video/overlay controller
   pendingDeletes: new Set(), // ids hidden from lists until their delete runs (or is undone)
@@ -210,6 +210,7 @@ function applyIntake(ans) {
   const w = app.wizard;
   if (ans.profile) { w.profile = ans.profile; store.set("profile", ans.profile); }
   if (ans.flexibility) w.flexibility = ans.flexibility;
+  w.effort = ans.effort && app.config.efforts?.[ans.effort] ? ans.effort : "steady";
   w.pains = new Set(ans.pains || []);
   if ("height" in ans) store.set("height", ans.height ? String(ans.height) : "");
   if (ans.crank) store.set("crank", String(ans.crank));
@@ -333,6 +334,7 @@ async function submitFit(e) {
   if (height) form.append("rider_height", height);
   form.append("rider_name", store.get("name", ""));
   form.append("view", w.view === "front" ? "front" : "side");
+  if (w.view !== "front") form.append("effort", w.effort || "steady"); // front-view fits ignore effort
   const inseam = store.get("inseam", "");
   if (inseam) form.append("inseam", inseam);
   const saddle = store.get("saddle_height", "");
@@ -374,7 +376,7 @@ function setView(view) {
   $("#front-guide").hidden = w.view !== "front";
   $("#view-hint").textContent = w.view === "front"
     ? "Front view measures knee tracking, left/right symmetry, pelvic tilt and sway. Film it after your side-view fit."
-    : "Side view measures saddle height, reach and back angles. Do it first.";
+    : "Side view measures saddle height, reach and back angles. Do it first. Film your other side too to check left/right symmetry in Compare.";
   $("#video-sub").textContent = w.view === "front"
     ? "MP4, MOV or WebM, 10–60 seconds, filmed from directly in front of (or behind) the rider."
     : "MP4, MOV or WebM, 10–60 seconds. A side-on photo also works for a quick static check.";
@@ -398,6 +400,7 @@ function initWizard() {
     store.set("saddle_height", "");
     store.set("bike_extra", "{}");
     app.wizard.flexibility = "average";
+    app.wizard.effort = "steady";
   });
   const input = $("#in-file");
   input.addEventListener("change", () => input.files[0] && setFile(input.files[0]));
@@ -536,6 +539,10 @@ function renderFitHeader(d) {
   const sel = $("#fit-profile");
   sel.replaceChildren(...Object.entries(app.config.profiles).map(([k, p]) => h("option", { value: k, selected: k === d.profile }, p.short)));
   sel.hidden = isFront(d); // riding-style targets don't apply to the front view
+  const eff = $("#fit-effort");
+  const effKey = d.rider?.effort || d.effort_targets?.effort || "steady";
+  eff.replaceChildren(...Object.entries(app.config.efforts || {}).map(([k, e]) => h("option", { value: k, selected: k === effKey }, `${e.label} effort`)));
+  eff.hidden = isFront(d); // effort only changes side-view knee targets
   $("#btn-pdf").href = `/api/sessions/${d.id}/report.pdf`;
   $("#btn-video").href = `/api/sessions/${d.id}/analysis.mp4`;
   $("#btn-video").hidden = !d.posture?.available || isFront(d);
@@ -566,6 +573,7 @@ function cardTitles(front) {
 
 function renderFrontSide(d) {
   cardTitles(true);
+  renderAccuracyNote(d); // hides it: front-view distances aren't joint angles
   renderSummary($("#score-card"), d);
   renderFindings($("#plan"), d);
   $("#simulator").hidden = true;
@@ -625,21 +633,30 @@ function renderSide(d) {
 
   // Metrics
   $("#metrics").replaceChildren(...Object.entries(app.config.metrics).map(([k, meta]) => metricRow(d, k, meta)).filter(Boolean));
+  renderAccuracyNote(d);
 
   // Pedalling
   const b = d.biomech || {};
-  const kv = (label, value) => h("div", { class: "readout" }, h("div", { class: "readout-label" }, label), h("div", { class: "readout-value" }, value));
+  const kv = (label, value, sub, cls = "") => h("div", { class: "readout" }, h("div", { class: `readout-label ${cls}`, title: label }, label), h("div", { class: "readout-value" }, value),
+    sub != null ? h("div", { class: "readout-sub" }, sub) : "");
+  const et = d.effort_targets || {};
+  const bdcBand = et.knee_bdc || [137, 147];
   $("#biomech").replaceChildren(
     kv("Cadence", b.cadence_rpm ? `${num0(b.cadence_rpm)} rpm` : "–"),
     kv("Strokes modelled", num0(b.cycles_detected)),
     kv("Ankle range", deg(b.ankle_range, 0)),
     kv("Hip rock", mm(b.hip_rock_mm)),
-    kv("Knee vs pedal at 3 o'clock", mm(b.kops_mm, true)),
-    kv("Knee at bottom (180°)", deg(b.knee_at_bdc)),
+    kv("Knee vs pedal spindle at 3 o'clock", mm(b.kops_mm, true), "Reference only, not graded", "readout-label-wrap"),
+    kv("Knee at bottom (180°)", deg(b.knee_at_bdc), b.knee_at_bdc != null ? `Reference ${bdcBand[0]}–${bdcBand[1]}° at ${et.knee_bdc_effort === "high" ? "high" : "low"} effort` : null),
     kv("Hip sway (fore–aft)", mm(b.hip_sway_mm)));
   if (d.mode === "video") {
-    $("#biomech").append(h("p", { class: "t-caption", style: "grid-column: 1 / -1" },
-      b.scale_source ? `Millimetres scaled from ${b.scale_source}.` : "Add your height when starting a fit to see millimetre values."));
+    $("#biomech").append(
+      h("p", { class: "t-caption", style: "grid-column: 1 / -1" },
+        b.scale_source ? `Millimetres scaled from ${b.scale_source}.` : "Add your height when starting a fit to see millimetre values."),
+      h("p", { class: "t-caption", style: "grid-column: 1 / -1" },
+        `Knee at bottom: your knee angle with the crank at 6 o'clock. For context only: riders sit around ${bdcBand[0]}–${bdcBand[1]}° there at ${et.knee_bdc_effort === "high" ? "high" : "low to moderate"} effort (${et.knee_bdc_source || "Swart & Holliday 2019"}). Your graded target is peak knee extension.`),
+      h("p", { class: "t-caption", style: "grid-column: 1 / -1" },
+        "Knee vs pedal spindle: knee joint centre against the estimated ball of the foot at 3 o'clock (+ = knee ahead). It isn't the classic KOPS plumb line from the tibial tuberosity, and KOPS itself has no biomechanical basis (Bontrager; Holliday & Swart 2021), so it is never graded or used for advice."));
   }
 
   renderExtended($("#extended-card"), d);
@@ -658,6 +675,16 @@ function renderSide(d) {
 
   // Coach
   renderCoach(d.coach);
+}
+
+/** Precision vs accuracy: the ± values are stroke-bootstrap precision, not accuracy against 3D capture. */
+function renderAccuracyNote(d) {
+  const el = $("#metrics-note");
+  if (!el) return;
+  el.hidden = isFront(d);
+  if (el.hidden) return;
+  const [lo, hi] = d.accuracy_deg || app.config.accuracy_deg || [3, 5];
+  el.textContent = `${d.mode === "video" ? "± is precision: how consistent the angle is across your pedal strokes. " : ""}Accuracy against 3D motion capture is typically about ±${lo}–${hi}° for 2D video (Fonda 2014; Bini 2023), so compare your own fits filmed the same way rather than chasing single degrees.`;
 }
 
 function renderCoach(coach) {
@@ -1022,21 +1049,30 @@ async function exportVideo(e) {
   }
 }
 
-async function rescore(profile) {
+/** Re-score against the riding style and effort picked in the fit header. */
+async function rescore(changed) {
   const d = app.fit;
+  const profile = $("#fit-profile").value;
+  const effort = $("#fit-effort").value || "steady";
+  const current = () => $("#fit-profile").value === profile && $("#fit-effort").value === effort;
   try {
     const next = await api(`/api/sessions/${d.id}/rescore`, {
       method: "POST",
-      body: JSON.stringify({ profile, flexibility: d.rider?.flexibility || "average", pains: d.rider?.pains || [] }),
+      body: JSON.stringify({ profile, effort, flexibility: d.rider?.flexibility || "average", pains: d.rider?.pains || [] }),
     });
-    // Drop the result if the rider opened another fit or picked another style meanwhile
-    if (app.fit?.id !== d.id || $("#fit-profile").value !== profile) return;
+    // Drop the result if the rider opened another fit or picked another style/effort meanwhile
+    if (app.fit?.id !== d.id || !current()) return;
     app.fit = { ...app.fit, ...next };
     renderSide(app.fit);
     renderChart();
-    toast(`Scored against ${app.config.profiles[profile]?.short || next.profile_name}.`);
+    toast(changed === "effort"
+      ? `Knee targets set for ${(app.config.efforts?.[effort]?.label || effort).toLowerCase()} effort.`
+      : `Scored against ${app.config.profiles[profile]?.short || next.profile_name}.`);
   } catch (err) {
-    if (app.fit?.id === d.id && $("#fit-profile").value === profile) $("#fit-profile").value = app.fit.profile;
+    if (app.fit?.id === d.id && current()) {
+      $("#fit-profile").value = app.fit.profile;
+      $("#fit-effort").value = app.fit.rider?.effort || "steady";
+    }
     toast(`Unable to re-score: ${err.message}`, { tone: "error" });
   }
 }
@@ -1085,6 +1121,33 @@ function deleteFit() {
     },
     duration: 3000,
   });
+}
+
+/** Leg measured by a side-view video fit ('left' | 'right'), or null. */
+function measuredSide(f) {
+  if (f?.mode !== "video") return null;
+  const s = f.near_side || f.extra?.side;
+  return s === "left" || s === "right" ? s : null;
+}
+
+/** "Left vs right" block for the compare dialog, from GET /api/compare (src/asymmetry.py). */
+function leftRightSection(lr) {
+  const signed = (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}°`;
+  const ci = (v) => (v != null ? h("small", { class: "t-muted" }, ` ±${v.toFixed(1)}`) : "");
+  const flagged = lr.rows.filter((r) => r.different).length;
+  return h("section", { class: "compare-lr", id: "compare-lr", "aria-labelledby": "compare-lr-title" },
+    h("h3", { class: "t-h3", id: "compare-lr-title" }, "Left vs right"),
+    h("p", { class: "t-small t-secondary" }, flagged
+      ? `${flagged} of ${lr.rows.length} measurements differ between your legs by more than the heuristic threshold.`
+      : `No clear difference between your legs across ${lr.rows.length} measurements.`),
+    ...lr.warnings.map((w) => h("p", { class: "field-error" }, icon("triangle-alert", "icon icon-sm"), w)),
+    h("table", { class: "data-table compare-table" },
+      h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Measurement"), h("th", { scope: "col" }, "Left"), h("th", { scope: "col" }, "Right"), h("th", { scope: "col" }, "L − R"))),
+      h("tbody", {}, lr.rows.map((r) => h("tr", {},
+        h("th", { scope: "row" }, r.label),
+        h("td", {}, deg(r.left), ci(r.left_ci)), h("td", {}, deg(r.right), ci(r.right_ci)),
+        h("td", { class: r.different ? "delta-bad" : "" }, signed(r.delta), r.different ? " · Different" : ""))))),
+    ...lr.notes.map((n) => h("p", { class: "t-caption" }, n)));
 }
 
 async function openCompare() {
@@ -1149,6 +1212,17 @@ async function openCompare() {
     $("#compare-table").replaceChildren(note, h("table", { class: "data-table compare-table" },
       h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Angle"), h("th", { scope: "col" }, "Earlier"), h("th", { scope: "col" }, "This fit"), h("th", { scope: "col" }, "Change"))),
       h("tbody", {}, h("tr", {}, h("th", { scope: "row" }, "Fit score"), h("td", {}, other.score ?? "–"), h("td", {}, d.score ?? "–"), h("td", {}, d.score != null && other.score != null ? `${d.score - other.score > 0 ? "+" : ""}${d.score - other.score}` : "–")), rows)));
+    // Left vs right: one side-view video fit of each leg (the sample fit is a different rider)
+    const sa = measuredSide(d), sb = measuredSide(other);
+    if (sa && sb && sa !== sb && d.id !== "demo" && other.id !== "demo") {
+      try {
+        const lr = await api(`/api/compare?a=${encodeURIComponent(d.id)}&b=${encodeURIComponent(other.id)}`);
+        if (sel.value !== id) return false;
+        if (lr.applicable) $("#compare-table").append(leftRightSection(lr));
+      } catch (err) {
+        toast(`Unable to compare left and right: ${err.message}`, { tone: "error" });
+      }
+    }
   };
   sel.onchange = draw;
   if ((await draw()) === false) return;
@@ -1263,7 +1337,8 @@ async function boot() {
   initLive();
   initSettings();
   initShortcuts();
-  $("#fit-profile").addEventListener("change", (e) => rescore(e.target.value));
+  $("#fit-profile").addEventListener("change", () => rescore("profile"));
+  $("#fit-effort").addEventListener("change", () => rescore("effort"));
   $("#btn-delete").addEventListener("click", deleteFit);
   $("#btn-video").addEventListener("click", exportVideo);
   $("#btn-compare").addEventListener("click", openCompare);

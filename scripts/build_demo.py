@@ -24,7 +24,7 @@ def main():
     res = web._finalize(web.DEMO_ID, res, {'sample': SAMPLE, 'name': 'tes2.mp4', 'type': 'video'},
                         'Sample ride · TT bike on a trainer', {'name': 'Sample rider'})
     with open(os.path.join(web.DEMO_DIR, 'result.json'), 'w', encoding='utf-8') as f:
-        json.dump(res, f, separators=(',', ':'))
+        json.dump(web._json_safe(res), f, separators=(',', ':'), allow_nan=False)
     print(f"\nScore {res['score']} · {res['quality']['grade']} capture · written to {web.DEMO_DIR}")
 
 

@@ -14,24 +14,24 @@ Background research for OpenVelo's roadmap (December 2026). Angles use OpenVelo'
 
 | Gap | Evidence / target | Feasibility | Status |
 |---|---|---|---|
-| Effort-dependent knee targets | Knee at BDC: 33–43° flexion at low effort, 30–40° at high effort ([Swart & Holliday 2019](https://pubmed.ncbi.nlm.nih.gov/31834181/)). BDC reads about 3° more flexed than max extension ([Millour 2019](https://pubmed.ncbi.nlm.nih.gov/32022807/)). Higher effort adds 6–9% knee extension and 39% more elbow flexion ([Holliday 2023](https://pubmed.ncbi.nlm.nih.gov/31475880/)) | High | Planned |
+| Effort-dependent knee targets | Knee at BDC: 33–43° flexion at low effort, 30–40° at high effort ([Swart & Holliday 2019](https://pubmed.ncbi.nlm.nih.gov/31834181/)). BDC reads about 3° more flexed than max extension ([Millour 2019](https://pubmed.ncbi.nlm.nih.gov/32022807/)). Higher effort adds 6–9% knee extension and 39% more elbow flexion ([Holliday 2023](https://pubmed.ncbi.nlm.nih.gov/31475880/)) | High | Implemented: effort input (easy / steady / hard). Hard raises the knee-extension target to 143–153° (derived from the two papers, labelled as such). Knee at BDC shown as ungraded context |
 | Front-view knee tracking | Knee centre lateral travel is 2–8 cm across cyclists. No clinical threshold ([FitzGibbon 2016](https://pmc.ncbi.nlm.nih.gov/articles/PMC4970853)) | Medium (front clip) | Implemented: front-view mode |
-| Left/right asymmetry | Dominant leg produces 11–21% more force ([Bini & Hume 2015](https://pubmed.ncbi.nlm.nih.gov/26470634/)). No kinematic norm | High (film both sides) | Planned |
+| Left/right asymmetry | Dominant leg produces 11–21% more force ([Bini & Hume 2015](https://pubmed.ncbi.nlm.nih.gov/26470634/)). No kinematic norm | High (film both sides) | Implemented: Left vs right in Compare, with a heuristic "Different" flag |
 | Lateral pelvic shift | Studied as a pain factor ([Rodseth & Stewart 2017](https://journals.assaf.org.za/index.php/sajsm/article/view/4239)). Rear view preferred | Medium | Partly: front/rear mode |
-| Cleat fore-aft | Ball of foot is the tradition. A cleat further back cut oxygen use 2.4% at 60% effort ([Paton 2009](https://pubmed.ncbi.nlm.nih.gov/20029102/)) | Medium (foot landmarks are noisy) | Planned |
-| Crank length | Optimum about 20% of leg length or 41% of tibia length; 170 mm costs little (Martin & Spirduso 2001). Small reductions lower hip/knee flexion with no power loss ([Reynolds 2025](https://repository.derby.ac.uk/item/qy8v2/the-impact-of-minor-crank-length-adjustments-on-lower-body-cycling-kinematics)) | High | Implemented: rider/bike inputs |
-| Measured flexibility | Knee-extension-angle and modified Schober tests predict saddle height; hamstring flexibility predicts bar drop ([Holliday & Swart 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC9219349)) | Medium (pose clip of the test) | Planned |
-| Inseam formulas | 106–109% of inseam doesn't guarantee 30–40° flexion; regression suggests 108.6–110.4% ([Ferrer-Roca 2012](https://pubmed.ncbi.nlm.nih.gov/22190163/)). 109% fell outside 25–35° for 73% of riders ([Peveler 2011](https://lida.sport-iat.de/twm/Record/4022865?lng=en)). Methods "not well established" ([Bini 2011](https://pubmed.ncbi.nlm.nih.gov/21615188/)) | High | Implemented as a range check |
-| Fatigue drift | Kinematics change by the end of a test to exhaustion ([Bini 2010](https://pubmed.ncbi.nlm.nih.gov/19028111/)). Fit should account for fatigue and effort ([Holliday & Swart 2022](https://pubmed.ncbi.nlm.nih.gov/34798992/)) | High | Implemented |
+| Cleat fore-aft | Ball of foot is the tradition. A cleat further back cut oxygen use 2.4% at 60% effort ([Paton 2009](https://pubmed.ncbi.nlm.nih.gov/20029102/)) | Medium (foot landmarks are noisy) | Not yet: cleat fore-aft spindle search |
+| Crank length | Optimum about 20% of leg length or 41% of tibia length; 170 mm costs little (Martin & Spirduso 2001). Small reductions lower hip/knee flexion with no power loss ([Reynolds 2025](https://repository.derby.ac.uk/item/qy8v2/the-impact-of-minor-crank-length-adjustments-on-lower-body-cycling-kinematics)) | High | Implemented: rider/bike inputs, crank simulator |
+| Measured flexibility | Knee-extension-angle and modified Schober tests predict saddle height; hamstring flexibility predicts bar drop ([Holliday & Swart 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC9219349)) | Medium (pose clip of the test) | Not yet: measured tests (self-reported flexibility only) |
+| Inseam formulas | 106–109% of inseam doesn't guarantee 30–40° flexion; regression suggests 108.6–110.4% ([Ferrer-Roca 2012](https://pubmed.ncbi.nlm.nih.gov/22190163/)). 109% fell outside 25–35° for 73% of riders ([Peveler 2011](https://lida.sport-iat.de/twm/Record/4022865?lng=en)). Methods "not well established" ([Bini 2011](https://pubmed.ncbi.nlm.nih.gov/21615188/)) | High | Implemented: range check and absolute saddle target |
+| Fatigue drift | Kinematics change by the end of a test to exhaustion ([Bini 2010](https://pubmed.ncbi.nlm.nih.gov/19028111/)). Fit should account for fatigue and effort ([Holliday & Swart 2022](https://pubmed.ncbi.nlm.nih.gov/34798992/)) | High | Implemented: consistency drift |
 | Stance width | Efficiency 19.38% at 90–120 mm vs about 19.05–19.09% at 150–180 mm ([Disley & Li](https://pubmed.ncbi.nlm.nih.gov/22612455/)) | Low–medium | Informational |
 | Pressure mapping, sit bones, arch/varus wedges | Commercial 1–4° wedges are untested; only 10° wedges show effects (FitzGibbon) | Needs hardware | Out of scope |
-| Ankle at BDC | 90–100° at BDC, 20–30° range (convention). Ankle is MediaPipe's least accurate joint ([Bini 2023](https://link.springer.com/article/10.1007/s11332-023-01075-7)) | Medium | Informational only |
+| Ankle at BDC | 90–100° at BDC, 20–30° range (convention). Ankle is MediaPipe's least accurate joint ([Bini 2023](https://link.springer.com/article/10.1007/s11332-023-01075-7)) | Medium | Implemented: informational (More measurements) |
 
 ## Corrections to current methods
 
 - **Knee extension 140–150°:** matches 30–40° flexion at max extension (Ferrer-Roca 2012). Valid for low-to-moderate effort.
 - **Knee bend 65–80°:** convention only. Retül quotes 110° ±3 flexion ([BikeRadar 2010](https://www.bikeradar.com/gear/category/tools/cycling-tools/fitting-systems/product/review-retul-fit-system-42715/)).
-- **KOPS:** has no biomechanical basis ([Bontrager](https://www.sheldonbrown.com/kops.html)). OpenVelo measures from the knee joint centre, not the tibial tuberosity, so keep it ungraded and labelled. Saddle and bar fore-aft changes alter muscle activity and saddle pressure ([McDonald 2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC9219297)).
+- **KOPS:** has no biomechanical basis ([Bontrager](https://www.sheldonbrown.com/kops.html)); Holliday & Swart 2021 class it as anecdotal. OpenVelo measures from the knee joint centre to the estimated ball of the foot, not the tibial tuberosity plumb line. Done: relabelled "Knee vs pedal spindle at 3 o'clock (reference only)" in the studio, PDF and CLI, never graded or used for advice. Saddle and bar fore-aft changes alter muscle activity and saddle pressure ([McDonald 2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC9219297)).
 - **Hip, shoulder and torso ranges; flexibility (+5°/−3°) and pain (+3°) shifts:** no research source found. The direction is supported by Holliday & Swart 2021. For TT, the best torso angle depends on speed: aero losses outweigh power losses above about 46 km/h ([Fintelman](https://research.birmingham.ac.uk/en/publications/optimal-cycling-time-trial-position-models-aerodynamics-versus-po)).
 - **Elbow 150–165°:** consistent with a static 19° ±8 of flexion (Holliday & Swart 2021).
 - **Hip rock 10/15 mm:** no evidence found. These are heuristic thresholds.
@@ -41,4 +41,23 @@ Background research for OpenVelo's roadmap (December 2026). Angles use OpenVelo'
   - MediaPipe vs markers: about 3–9° typical error across hip, knee and ankle together (Bini 2023).
   - 2D still detects small saddle-height changes ([García-López 2017](https://commons.nmu.edu/isbs/vol35/iss1/125)).
   - Static vs dynamic differ by less than 1.4° at 3 o'clock ([Bini & Hume 2016](https://openrepository.aut.ac.nz/items/9fba7a89-48d4-43cd-8515-9925d3aefd63)).
-  - The ± ranges OpenVelo reports are precision. Accuracy against 3D is roughly ±3–5°.
+  - The ± ranges OpenVelo reports are precision. Accuracy against 3D is roughly ±3–5°. Done: a note on the Measurements card and in the PDF (`accuracy_deg` in each result); it never changes a status.
+
+## Implementation status (December 2026)
+
+Implemented on `feat/deeper-fit`:
+
+- Front-view mode (knee tracking, pelvis, sway).
+- Extended measurements: ankle and heel drop, neck, wrist, cadence variation, crank-speed swing, consistency drift.
+- Rider and bike inputs: inseam formulas, absolute saddle target, crank-length simulator.
+- Effort-aware knee targets, with knee angle at BDC as context.
+- Precision vs accuracy note.
+- KOPS relabelled as reference only.
+- Left vs right comparison of two side-view fits.
+
+Still open:
+
+- Cleat fore-aft: a pedal-spindle search from the foot landmarks.
+- Measured flexibility tests (knee-extension angle, modified Schober, hamstring) from a pose clip.
+- Sticker calibration mode: a marker of known size for a millimetre scale without height or inseam.
+- Pressure mapping, sit-bone width and arch/varus wedges stay out of scope (they need hardware).

@@ -153,7 +153,9 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
     # Summary line
     pdf.set_font('Helvetica', '', 10)
     who = f"Rider: {rider_name}   |   " if rider_name else ""
-    pdf.cell(0, 6, _latin(f"{who}Style: {prof['name']}   |   {datetime.now():%d %b %Y %H:%M}   |   "
+    eff = (result.get('effort_targets') or {}).get('label') or fp.EFFORTS.get(
+        (result.get('rider') or {}).get('effort') or fp.DEFAULT_EFFORT, {}).get('label', '')
+    pdf.cell(0, 6, _latin(f"{who}Style: {prof['name']}   |   Effort: {eff}   |   {datetime.now():%d %b %Y %H:%M}   |   "
                           f"Source: {result['mode']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     bio = result.get('biomech') or {}
     extras = []
@@ -227,6 +229,13 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
         pdf.cell(widths[3], 8, STATUS_TXT[st], border=1, align='C')
         pdf.set_text_color(0, 0, 0)
         pdf.ln()
+    notes = [n for n in result.get('range_notes') or [] if n == fp.HARD_EFFORT_NOTE]
+    acc = result.get('accuracy_deg') or fp.ACCURACY_DEG
+    pdf.set_font('Helvetica', 'I', 8)
+    pdf.set_text_color(90, 90, 90)
+    for n in notes + [fp.accuracy_note(acc).replace('±', '+/-')]:
+        pdf.multi_cell(0, 4.5, _latin(n), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
 
     _bike_section(pdf, result.get('bike_fit'))
 
@@ -309,6 +318,12 @@ def _finish(pdf, output_path):
     return data
 
 
+KOPS_LABEL = "Knee vs pedal spindle, 3 o'clock"
+KOPS_NOTE = ("Knee vs pedal spindle is the knee joint centre against the estimated ball of the foot (reference only): "
+             "not the classic KOPS plumb line from the tibial tuberosity, and KOPS itself has no biomechanical "
+             "basis (Bontrager; Holliday & Swart 2021 class it as anecdotal).")
+
+
 def _num(v):
     return isinstance(v, (int, float)) and v == v and v not in (float('inf'), float('-inf'))
 
@@ -358,6 +373,14 @@ def _extended_section(pdf, result):
     if sm:
         rows.append(('Crank speed swing', f"{sm['uniformity_pct']:.0f}%" if sm.get('reliable') else '-',
                      f"slowest near {sm['dead_spot_at']:.0f} deg" if sm.get('reliable') else 'not resolvable on this clip'))
+    if _num(bio.get('knee_at_bdc')):
+        et = result.get('effort_targets') or fp.effort_targets((result.get('rider') or {}).get('effort'))
+        band = et.get('knee_bdc') or fp.KNEE_BDC_BANDS['low']
+        rows.append(('Knee at bottom (180 deg crank)', f"{bio['knee_at_bdc']:.0f} deg",
+                     f"ref. {band[0]:g}-{band[1]:g} deg, {et.get('knee_bdc_effort', 'low')} effort "
+                     f"({fp.KNEE_BDC_SOURCE})"))
+    if _num(bio.get('kops_mm')):
+        rows.append((KOPS_LABEL, f"{bio['kops_mm']:+.0f} mm", '+ = knee ahead; reference only, not graded'))
     if _num(bio.get('hip_sway_mm')):
         rows.append(('Hip sway (fore-aft)', f"{bio['hip_sway_mm']:.0f} mm", 'periodic part, per stroke'))
     drift = ext.get('drift') or {}
@@ -399,7 +422,7 @@ def _extended_section(pdf, result):
     pdf.set_text_color(110, 110, 110)
     pdf.multi_cell(0, 4.5, _latin(
         "These have no established targets for 2D video, so they don't change the fit or posture score. "
-        "Neck vs back: head tilt from the hip-shoulder line (+ = head up). Consistency: robust trend from the first "
+        + KOPS_NOTE + " Neck vs back: head tilt from the hip-shoulder line (+ = head up). Consistency: robust trend from the first "
         "to the last strokes, flagged only when beyond noise and over 3 deg (2 points of back roundness); a short "
         "clip mostly shows settling in, so film the end of a long interval to see fatigue."),
         new_x=XPos.LMARGIN, new_y=YPos.NEXT)

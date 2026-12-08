@@ -28,8 +28,9 @@ OpenVelo is an independent open-source project and is not affiliated with MyVelo
 
 - **New in 3.0: back roundness and posture correctness.** OpenVelo traces your back from hips to shoulders in every frame and tells you whether you ride with a neutral or rounded back, stroke by stroke. A posture checklist combines back shape with torso, shoulder, elbow and pelvis stability, so you can ride longer and more comfortably. See [Back & posture](#back--posture).
 
-- **Chat-style onboarding.** A fit assistant asks a few quick questions (riding style, height, flexibility, discomfort, cranks), then three optional ones you can skip: your inseam, your current saddle height, and other bike measurements (saddle setback, bar drop, stem, reach). Answer in your own words ("5'10\"", "Ironman training", "my knees ache at the front") or tap a suggestion; it all runs offline, with no AI service. Then a camera-setup guide, and either an upload or an in-browser recording with a **live framing check** that confirms you're side-on, in frame and pedalling.
-- **Measured angles with confidence.** Knee extension and bend, hip, torso, shoulder and elbow, each reported with a 95% range.
+- **Chat-style onboarding.** A fit assistant asks a few quick questions (riding style, height, flexibility, discomfort, cranks, how hard you'll pedal while filming), then three optional ones you can skip: your inseam, your current saddle height, and other bike measurements (saddle setback, bar drop, stem, reach). Answer in your own words ("5'10\"", "Ironman training", "my knees ache at the front") or tap a suggestion; it all runs offline, with no AI service. Then a camera-setup guide, and either an upload or an in-browser recording with a **live framing check** that confirms you're side-on, in frame and pedalling.
+- **Measured angles with confidence.** Knee extension and bend, hip, torso, shoulder and elbow, each reported with a 95% range. That ± is precision; a note on the report says how far 2D video typically sits from 3D motion capture (about ±3–5°), so you compare fits filmed the same way instead of chasing single degrees.
+- **Effort-aware knee targets.** Tell the assistant (or the fit report) whether you filmed at an easy, steady or hard effort. Knees straighten more under load, so a hard effort raises the knee-extension target by 3°. The knee angle at the bottom of the stroke is shown against published bands for context. See [Effort, accuracy and left/right](#effort-accuracy-and-leftright).
 - **A ranked adjustment plan.** Saddle height is given in millimetres when your height is known. A **saddle-height simulator** lets you preview the effect of each change.
 - **Your bike, in absolute numbers.** Add your inseam and current saddle height (in the onboarding chat, or later on the fit report) and the plan says "set it to 742 mm", not just "raise ~8 mm". A saddle height check compares the video's target with the classic inseam formulas (LeMond, Hamley & Thomas 109%, Ferrer-Roca), and a **crank length simulator** predicts how shorter cranks would open your knee and hip at the top of the stroke. See [Saddle height, inseam and crank length](#saddle-height-inseam-and-crank-length).
 - **Interactive report.** Your video plays with the skeleton, joint angles, crank, a tracked pedal box and your back contour (green, amber or red by roundness) drawn on top. The pedal-stroke chart and the posture charts are synced to playback.
@@ -37,7 +38,7 @@ OpenVelo is an independent open-source project and is not affiliated with MyVelo
 - **Back & posture charts.** Hip and shoulder vertical displacement, a back roundness map, the average back shape of every pedal stroke, and stroke timing (average, fastest, slowest). Click a chart to jump the video there. All of it is in the PDF too.
 - **Analysis video export.** One click on **Export video** renders a side-by-side MP4: your ride with skeleton, back contour and pedal box, next to a live panel that fills in as you pedal (displacement, roundness map, back shape per stroke, stroke timing and a per-stroke back verdict). Ready to share or send to a coach.
 - **Front-view analysis.** Film from in front of (or behind) the bike to see knee tracking, left/right symmetry, pelvic rock and tilt, and sway, with a classic knee-trace chart. See [Front-view analysis](#front-view-analysis).
-- **History and comparison.** Every fit is saved, so you can compare before and after each adjustment. Export any fit as a PDF.
+- **History and comparison.** Every fit is saved, so you can compare before and after each adjustment. Film both sides of the bike and compare a left-side fit with a right-side one to see **left vs right** differences, joint by joint. Export any fit as a PDF.
 - **Polished, accessible UI.** Light and dark themes, [Phosphor](https://phosphoricons.com) icons (the free icon set built into Framer), an animated logo for loading states, keyboard shortcuts, and a layout that works down to phone width.
 - **Private and offline.** No account, no API key and no cloud service. Video and results stay on your computer.
 
@@ -86,7 +87,8 @@ By default the studio only answers on this computer (`127.0.0.1`/`localhost`), a
 | Put the camera exactly side-on (90°) to the bike | Angles are measured in the side-view plane |
 | Set the lens at hip height, 2.5–3 m away, in landscape | Keeps the whole bike and rider in frame with little perspective distortion |
 | Use bright, even light and fitted clothing | Helps the tracker find your joints |
-| Pedal normally for 20–30 s on a trainer, at about 85–95 rpm | Gives 20+ strokes to model |
+| Pedal normally for 20–30 s on a trainer, at about 85–95 rpm and your normal working effort | Gives 20+ strokes to model; knee angles change with effort |
+| Film your other side too | Compare left and right legs |
 | Enter your height in step 1 | Converts angles into millimetre adjustments |
 | Optionally add your inseam and saddle height | A better millimetre scale, and an exact target saddle height |
 
@@ -195,7 +197,7 @@ The scale (mm per pixel) comes from, in order of preference:
 With a scale available:
 
 - **Saddle height change.** The leg is treated as a two-link chain (law of cosines): hip–ankle reach is $d(\theta_k) = \sqrt{L_1^2 + L_2^2 - 2L_1L_2\cos\theta_k}$, so $\Delta_{\text{saddle}} = \big(d(\theta_{\text{target}}) - d(\theta_{\text{measured}})\big)\cdot s$. The target is 1.5° inside the nearest edge of your range, and a single change is capped at 15 mm. The in-app simulator inverts the same relation.
-- **KOPS** is the horizontal knee-to-spindle offset at θ = 90°, read from its own harmonic model.
+- **Knee vs pedal spindle at 3 o'clock** (reference only) is the horizontal offset from the knee joint centre to the ball of the foot at θ = 90°, read from its own harmonic model. It is not the classic KOPS plumb line from the tibial tuberosity, and KOPS has no biomechanical basis ([Bontrager](https://www.sheldonbrown.com/kops.html); Holliday & Swart 2021 class it as anecdotal), so it is never graded or used for advice.
 - **Hip rock** is the peak-to-peak of the *periodic* part of hip height (from a harmonic fit, so noise isn't counted as rocking).
 
 ### 9. Personalised targets and score
@@ -208,6 +210,7 @@ Each discipline has published dynamic-fit ranges (table below). These shift with
 - **Back-of-knee pain:** cap over-extension (−3° at the top of the range).
 - **Neck, shoulder or hand pain:** shorter reach and a slightly higher front end.
 - **Front-of-hip pain:** no target shift; it lets OpenVelo suggest shorter cranks (see [crank length](#saddle-height-inseam-and-crank-length)).
+- **Hard effort while filming:** knee extension +3° (see [effort](#effort-accuracy-and-leftright)).
 
 Each angle is graded **In range**, **Close** (within 3°) or **Adjust**. The fit score is a weighted share in range: knee extension ×3, hip ×2, shoulder ×1.5, knee bend and torso ×1, elbow ×0.5, with partial credit for "Close".
 
@@ -291,6 +294,21 @@ The **crank length simulator** re-poses your measured leg on each shorter crank:
 On typical geometry, 5 mm shorter opens the knee at the top of the stroke by about 1.5° and the hip by about 1°. The suggested size is the longest crank (smallest change, up to 15 mm) that brings the angles into range. If none does, it suggests about 10 mm shorter and says it may not be enough on its own.
 
 **Bar drop.** Hamstring flexibility predicts how much handlebar drop riders run (Holliday & Swart, *Sports Med Health Sci* 2021;3(2):93–100). There's no numeric threshold, so with limited flexibility and a positive drop the card adds a note, not a rule.
+
+## Effort, accuracy and left/right
+
+**Effort while filming.** Set in the onboarding chat (Skip means steady), sent as the form field `effort` (`easy`, `steady` or `hard`), stored in `rider.effort` and editable on the fit report next to the riding style (`POST /api/sessions/{id}/rescore` with `effort`). Front-view fits ignore it.
+
+| Effort | Knee extension target (peak) | Knee at bottom (180°), context only |
+| --- | --- | --- |
+| Easy, steady (tempo) | 140–150° (the established 30–40° flexion target) | 137–147° |
+| Hard | 143–153°: **derived**, not directly published | 140–150° |
+
+Swart & Holliday ([2019](https://pubmed.ncbi.nlm.nih.gov/31834181/)) report 33–43° of knee flexion at the bottom of the stroke at low effort and 30–40° at high effort, and Millour et al. ([2019](https://pubmed.ncbi.nlm.nih.gov/32022807/)) found the bottom reads about 3° more flexed than peak extension. The hard-effort band adds those together. The shift applies before the pain shifts, so statuses, the score, the saddle advice and the simulator all follow it. Film at your normal working effort for the most useful fit.
+
+**Precision vs accuracy.** The ± on each angle is the stroke-bootstrap 95% range (§7): how repeatable the reading is. Against 3D motion capture, 2D video is typically off by about ±3–5°: knee angles differ by about 2° ([Fonda et al. 2014](https://pubmed.ncbi.nlm.nih.gov/24499342/)) and MediaPipe differs from markers by 3–9° across hip, knee and ankle ([Bini et al. 2023](https://link.springer.com/article/10.1007/s11332-023-01075-7)). Each result carries `accuracy_deg: [3, 5]` for the note on the Measurements card and in the PDF. It never changes a status.
+
+**Left vs right.** A side view measures the leg nearer the camera (`extra.side`). Open **Compare** on a side-view video fit and pick a fit of the other side: a **Left vs right** table lists knee extension, knee bend, closed hip, ankle range, knee at the bottom and the ankle/heel values with L, R and L − R (`GET /api/compare?a=…&b=…`, [`src/asymmetry.py`](src/asymmetry.py)). A row is marked **Different** when |L − R| is over 3° and over the two fits' 95% half-widths added together. That is a heuristic: there is no published norm for left/right joint angles, and force asymmetry of 11–21% between legs is common ([Bini & Hume 2015](https://pubmed.ncbi.nlm.nih.gov/26470634/)). A knee-extension difference that persists across clips can point to a leg-length difference or cleat setup; have a fitter confirm it before shimming (a fitter may shim about half of a confirmed difference).
 
 ## Back & posture
 
@@ -393,9 +411,11 @@ Findings use plain language, such as "Right knee tracks 13 mm further in than th
 | Shoulder | 80–95° | 85–100° | 80–100° | 75–90° |
 | Elbow | 150–165° | 150–165° | 85–115° | 140–160° |
 
+A hard effort while filming adds 3° to both ends of the knee-extension range.
+
 ## Limitations
 
-- These are **2D side-view estimates**, not a medical assessment. Comfort and pain-free riding come first.
+- These are **2D side-view estimates**, not a medical assessment. Comfort and pain-free riding come first. Accuracy against 3D motion capture is roughly ±3–5°.
 - The two pose engines place joints slightly differently (RTMPose's knee extension can read several degrees lower than MediaPipe's on the same clip). Compare fits made with the same engine; the compare view warns when they differ.
 - Millimetre values are estimates that depend on the height or inseam you enter. The crank simulator is a 2D geometric model and ignores how you'd adapt your pedalling.
 
@@ -404,6 +424,7 @@ Findings use plain language, such as "Right knee tracks 13 mm further in than th
 ```bash
 python src/analyze_video.py -i assets/examples/videos/tes2.mp4 -p tri_tt --rider_height 170 -op output/fit.pdf
 python src/analyze_video.py -i assets/examples/videos/tes2.mp4 -p tri_tt --inseam 80 --saddle_height 700 -op output/fit.pdf
+python src/analyze_video.py -i assets/examples/videos/tes2.mp4 -p tri_tt --effort hard -op output/fit-hard.pdf
 python src/analyze_video.py -i assets/examples/videos/tes1.mp4 -p tri_tt -op output/tes1.pdf -ov output/tes1.mp4
 python src/analyze_image.py -i assets/examples/images/1.jpg -p road_endurance -op output/photo.pdf
 python scripts/build_demo.py      # rebuild the bundled sample report
@@ -422,7 +443,8 @@ src/
   video_export.py           Side-by-side analysis video (ride + live posture panel)
   engine.py                 Video/photo analysis pipeline and scoring
   pose_backends.py          MediaPipe and RTMPose adapters
-  fit_profiles.py           Target ranges, personalisation, recommendations
+  fit_profiles.py           Target ranges, personalisation (flexibility, pain, effort), recommendations
+  asymmetry.py              Left vs right comparison of two side-view fits
   bike_fit.py               Inseam & bike measurements: saddle-height formulas, absolute targets, crank simulator
   report.py · coach.py      PDF report and plain-language coach notes
   web/app.py                REST API: background jobs, saved fits, media, PDF

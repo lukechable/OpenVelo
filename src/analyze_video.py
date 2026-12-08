@@ -29,6 +29,8 @@ def main():
                         "preferred mm scale and saddle-height cross-check")
     parser.add_argument("--saddle_height", type=float,
                         help="Current saddle height in mm (centre of BB to top of saddle) for an absolute target")
+    parser.add_argument("--effort", type=str, default=fp.DEFAULT_EFFORT, choices=list(fp.EFFORTS),
+                        help="Effort while filming: easy, steady (tempo) or hard; hard raises the knee target 3 deg")
     parser.add_argument("--video_out", "-ov", type=str,
                         help="Also write a side-by-side analysis video (ride + back & posture panel)")
     args = parser.parse_args()
@@ -54,6 +56,7 @@ def main():
             rider_height_cm=args.rider_height,
             inseam_cm=args.inseam,
             bike={'saddle_height_mm': args.saddle_height} if args.saddle_height else None,
+            effort=args.effort,
         )
     except engine.AnalysisError as e:
         print(f"\n❌ Analysis error: {e}")
@@ -73,7 +76,8 @@ def main():
     if result['biomech'].get('cadence_rpm'):
         print(f"   Cadence:                       {result['biomech']['cadence_rpm']:5.1f} rpm")
     if result['biomech'].get('kops_mm') is not None:
-        print(f"   KOPS (3 o'clock offset):       {result['biomech']['kops_mm']:+5.1f} mm")
+        print(f"   Knee vs pedal spindle at 3 o'clock: {result['biomech']['kops_mm']:+5.1f} mm "
+              "(reference only, not graded)")
     if result['biomech'].get('hip_rock_mm') is not None:
         print(f"   Hip Rock (vertical sway):      {result['biomech']['hip_rock_mm']:5.1f} mm")
     if result['biomech'].get('saddle_adj_mm') is not None:

@@ -27,11 +27,18 @@ const PAIN_WORDS = [
   ["hands", /\b(hands?|wrists?|fingers?|palms?|numb hands?)\b/i],
   ["saddle", /\b(saddle|seat|sit ?bones?|groin|perine\w*|butt|bum|numb(ness)? down)\b/i],
 ];
+// Effort while filming. Negations first so "not too hard" reads as steady.
+const EFFORT_WORDS = [
+  ["steady", /\bnot (too |very |that |super |all that )?(hard|easy)\b/i],
+  ["hard", /\b(hard|threshold|ftp|race|racing|race pace|intervals?|vo2|max|maximal|sprint\w*|all[- ]out|flat[- ]out|full gas|zone ?[45]|z[45])\b/i],
+  ["easy", /\b(easy|recovery|gentle|light|chill\w*|relaxed|soft|zone ?[12]|z[12])\b/i],
+  ["steady", /\b(steady|tempo|moderate|normal|usual|medium|sweet ?spot|zone ?3|z3|endurance|working|typical|comfortable)\b/i],
+];
 const NONE_WORDS = /^(no|none|nothing|nope|nah|fine|all good|no pain|nothing hurts|i'?m fine)\b/i;
 const SKIP_WORDS = /^(skip|pass|rather not|prefer not|n\/?a|-)$/i;
 
 const LABELS = {
-  name: "Name", profile: "Riding", height: "Height", flexibility: "Flexibility", pains: "Discomfort", crank: "Cranks",
+  name: "Name", profile: "Riding", height: "Height", flexibility: "Flexibility", pains: "Discomfort", crank: "Cranks", effort: "Effort",
   inseam: "Inseam", saddle_height: "Saddle height", bike_extra: "Bike",
 };
 const fmtList =(items) => new Intl.ListFormat(undefined, { style: "long", type: "conjunction" }).format(items);
@@ -209,6 +216,26 @@ function buildQuestions(cfg) {
       show: (v) => `${v ?? 172.5} mm`,
     },
     {
+      id: "effort",
+      ask: () => "How hard will you pedal while filming? Film at your normal working effort, the one you'd hold on a typical ride. I'll match your knee targets to it.",
+      chips: () => [...Object.entries(cfg.efforts || {}).map(([k, e]) => ({ label: e.label, value: k })), { label: "Skip", value: "" }],
+      placeholder: "For example: steady tempo, or hard intervals",
+      parse(text, chip) {
+        if (chip === "" || SKIP_WORDS.test(text.trim()) || /not sure|don'?t know/i.test(text)) {
+          return { value: "steady", reply: "I'll assume a steady effort, your normal working pace. You can change it on your fit report." };
+        }
+        const key = chip ?? matchFirst(EFFORT_WORDS, text);
+        if (!key || !cfg.efforts?.[key]) return { error: "Tell me roughly how hard: easy, steady (tempo) or hard. Or tap Skip." };
+        const reply = {
+          easy: "Easy. I'll use the standard knee targets. For the most useful fit, film at your normal working effort.",
+          steady: "Steady. That's the effort the standard knee targets assume.",
+          hard: "Hard. Knees straighten a little more under load, so I'll raise your knee-extension target by 3°.",
+        }[key];
+        return { value: key, reply };
+      },
+      show: (v) => cfg.efforts?.[v]?.label || "Steady (tempo)",
+    },
+    {
       id: "inseam",
       ask: () => "Optional: what's your inseam? Stand barefoot against a wall, press a book up firmly between your legs, and measure from the floor to the top of the book.",
       chips: () => [{ label: "Skip", value: "" }, { label: "I'll measure later", value: "" }],
@@ -275,6 +302,7 @@ export function createIntake({ config, onChange }) {
   if (typeof answers !== "object" || Array.isArray(answers)) answers = {};
   if ("profile" in answers && !config.profiles[answers.profile]) delete answers.profile;
   if ("flexibility" in answers && !config.flexibility[answers.flexibility]) delete answers.flexibility;
+  if ("effort" in answers && !config.efforts?.[answers.effort]) delete answers.effort;
   if ("pains" in answers) {
     if (Array.isArray(answers.pains)) answers.pains = answers.pains.filter((k) => k in config.pains);
     else delete answers.pains;
@@ -442,7 +470,7 @@ export function createIntake({ config, onChange }) {
     },
     /** Fill sensible defaults for anything unanswered (Continue at any time). */
     finalize() {
-      answers = { name: "", profile: config.default_profile, height: null, flexibility: "average", pains: [], crank: 172.5, inseam: null, saddle_height: null, bike_extra: {}, ...answers };
+      answers = { name: "", profile: config.default_profile, height: null, flexibility: "average", pains: [], crank: 172.5, effort: config.default_effort || "steady", inseam: null, saddle_height: null, bike_extra: {}, ...answers };
       save();
       return answers;
     },

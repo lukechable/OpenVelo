@@ -346,10 +346,10 @@
                   <figcaption>Landscape orientation, square to the bike, lens level with the hips. Use a trainer so the bike stays put.</figcaption>
                 </figure>
                 <ul class="checklist">
-                  <li><span class="ci"><svg class="icon"><use href="#i-scan-eye"/></svg></span><div><strong>Exactly side-on</strong><p>The two wheels should look like circles, not ovals. Film the side you want measured.</p></div></li>
+                  <li><span class="ci"><svg class="icon"><use href="#i-scan-eye"/></svg></span><div><strong>Exactly side-on</strong><p>The two wheels should look like circles, not ovals. Film the side you want measured, then your other side too to check left/right symmetry.</p></div></li>
                   <li><span class="ci"><svg class="icon"><use href="#i-bike"/></svg></span><div><strong>Whole bike and rider in frame</strong><p>Leave a little space around the head and both wheels.</p></div></li>
                   <li><span class="ci"><svg class="icon"><use href="#i-lightbulb"/></svg></span><div><strong>Bright, even light</strong><p>Avoid a window behind you. Fitted clothing helps the tracker find your joints.</p></div></li>
-                  <li><span class="ci"><svg class="icon"><use href="#i-timer"/></svg></span><div><strong>Ride normally for 30 seconds</strong><p>Hands where you usually ride, around 85–95 rpm at a comfortable effort.</p></div></li>
+                  <li><span class="ci"><svg class="icon"><use href="#i-timer"/></svg></span><div><strong>Ride normally for 30 seconds</strong><p>Hands where you usually ride, around 85–95 rpm at your normal working effort, the one you told the assistant. Knee angles change with effort.</p></div></li>
                 </ul>
               </div>
               <div class="wizard-footer">
@@ -479,6 +479,8 @@
           <div class="fit-actions">
             <label class="sr-only" for="fit-profile">Riding style</label>
             <select class="select" id="fit-profile" style="width: auto; min-height: 40px"></select>
+            <label class="sr-only" for="fit-effort">Effort while filming</label>
+            <select class="select" id="fit-effort" style="width: auto; min-height: 40px" title="Effort while filming: a hard effort raises the knee-extension target 3°"></select>
             <button class="btn btn-secondary" type="button" id="btn-compare"><svg class="icon"><use href="#i-git-compare-arrows"/></svg>Compare</button>
             <a class="btn btn-secondary" id="btn-video" href="#" download hidden><svg class="icon"><use href="#i-film"/></svg>Export video</a>
             <a class="btn btn-primary" id="btn-pdf" href="#" download><svg class="icon"><use href="#i-download"/></svg>Export PDF</a>
@@ -561,6 +563,7 @@
             <div class="card">
               <div class="card-head"><h2 class="t-h3"><svg class="icon"><use href="#i-ruler"/></svg>Measurements</h2><span class="t-caption">95% range</span></div>
               <ul class="metric-list" id="metrics"></ul>
+              <p class="t-caption metrics-note" id="metrics-note" hidden></p>
             </div>
             <div class="card">
               <div class="card-head"><h2 class="t-h3"><svg class="icon"><use href="#i-activity"/></svg>Pedalling</h2></div>
