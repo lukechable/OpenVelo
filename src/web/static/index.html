@@ -362,8 +362,25 @@
             <div class="card wizard-panel" data-panel="video" hidden>
               <header>
                 <h1 class="t-h1" tabindex="-1">Add your video</h1>
-                <p class="t-secondary">MP4, MOV or WebM, 10–60 seconds. A side-on photo also works for a quick static check.</p>
+                <p class="t-secondary" id="video-sub">MP4, MOV or WebM, 10–60 seconds. A side-on photo also works for a quick static check.</p>
               </header>
+
+              <fieldset class="view-choice">
+                <legend class="field-label">Camera view</legend>
+                <div class="segmented" role="radiogroup" aria-label="Camera view" id="view-choices">
+                  <label><input type="radio" name="view" value="side" checked><span>Side view</span></label>
+                  <label><input type="radio" name="view" value="front"><span>Front view</span></label>
+                </div>
+                <p class="field-hint" id="view-hint">Side view measures saddle height, reach and back angles. Do it first.</p>
+                <div class="view-guide" id="front-guide" hidden>
+                  <ul class="checklist">
+                    <li><span class="ci"><svg class="icon"><use href="#i-target"/></svg></span><div><strong>On the rider's centre line</strong><p>Put the camera directly in front of the bike (or directly behind it), lined up with the top tube.</p></div></li>
+                    <li><span class="ci"><svg class="icon"><use href="#i-ruler"/></svg></span><div><strong>2–3 m away, lens at knee to hip height</strong><p>Hips, both knees and both feet in frame. Landscape or portrait both work.</p></div></li>
+                    <li><span class="ci"><svg class="icon"><use href="#i-scan-eye"/></svg></span><div><strong>Knees visible, camera level</strong><p>Shorts or tight leggings and a level camera: a tilted camera reads as a tilted pelvis. Enter your height for millimetres.</p></div></li>
+                    <li><span class="ci"><svg class="icon"><use href="#i-timer"/></svg></span><div><strong>Front for knees, behind for the pelvis</strong><p>From the front you see knee tracking best; from behind, pelvic drop and side-to-side shift. Ride 30 s at your usual cadence on a trainer.</p></div></li>
+                  </ul>
+                </div>
+              </fieldset>
 
               <div id="file-empty">
                 <label class="dropzone" id="dropzone" for="in-file">
@@ -483,6 +500,8 @@
                       <button type="button" aria-pressed="true" data-layer="angles">Angles</button>
                       <button type="button" aria-pressed="true" data-layer="crank">Crank</button>
                       <button type="button" aria-pressed="true" data-layer="back">Back</button>
+                      <button type="button" aria-pressed="true" data-layer="paths" hidden>Knee paths</button>
+                      <button type="button" aria-pressed="true" data-layer="pelvis" hidden>Pelvis</button>
                     </div>
                   </div>
                 </div>
@@ -568,6 +587,21 @@
               <details class="chart-table">
                 <summary>View as table</summary>
                 <div class="table-scroll" id="chart-table"></div>
+              </details>
+            </div>
+
+            <div class="card fit-chart" id="front-card" hidden>
+              <div class="card-head">
+                <div>
+                  <h2 class="t-h3">Knee paths, seen from the front</h2>
+                  <p class="t-caption" id="front-sub">Each knee's path through the pedal stroke, fitted across every stroke. Equal scale on both axes.</p>
+                </div>
+              </div>
+              <div class="chart-wrap" id="front-chart"></div>
+              <div class="chart-key" id="front-key"></div>
+              <details class="chart-table">
+                <summary>View as table</summary>
+                <div class="table-scroll" id="front-table"></div>
               </details>
             </div>
 

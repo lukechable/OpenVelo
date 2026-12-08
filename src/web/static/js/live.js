@@ -1,7 +1,7 @@
 // Live camera check: in-browser MediaPipe pose tracking with framing checks,
 // then a 30-second recording handed back to the wizard as a File.
 import { $, h, icon, clock, toast } from "./util.js";
-import { drawPose, containRect, fitCanvas } from "./overlay.js";
+import { drawPose, drawFront, containRect, fitCanvas } from "./overlay.js";
 import { loaderBlock } from "./logo.js";
 
 const TASKS = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0";
@@ -17,6 +17,18 @@ const CHECKS = [
   { id: "light", title: "Enough light", hint: "Turn on more lights or face a window." },
   { id: "pedal", title: "Pedalling detected", hint: "Start pedalling at your normal cadence." },
 ];
+
+// Front/rear view: the camera faces the rider, so "side-on" becomes "square to the rider" and
+// portrait is fine. Pedalling shows as knees rising and falling rather than a changing knee angle.
+const FRONT_CHECKS = [
+  { id: "frame", title: "Hips, knees and feet in frame", hint: "Step back until both feet are visible." },
+  { id: "side", title: "Camera square to the rider", hint: "Line the camera up with the top tube, in front of or behind the bike." },
+  { id: "distance", title: "Good distance", hint: "The rider should fill about two-thirds of the height." },
+  { id: "landscape", title: "Orientation", hint: "" },
+  { id: "light", title: "Enough light", hint: "Turn on more lights or face a window." },
+  { id: "pedal", title: "Pedalling detected", hint: "Start pedalling at your normal cadence." },
+];
+const checksFor = () => (state?.view === "front" ? FRONT_CHECKS : CHECKS);
 
 let landmarker = null;
 let state = null;
@@ -45,11 +57,30 @@ function kneeAngle(a, b, c) {
   return (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
 }
 
+function evaluateFront(lm, res, kneeHist) {
+  res.landscape = true; // portrait or landscape both work from the front
+  const need = ["hip", "knee", "ankle"].flatMap((k) => IDX[k].map((i) => lm[i]));
+  res.frame = need.every((p) => (p.visibility ?? 1) > 0.5 && p.x > 0.01 && p.x < 0.99 && p.y > 0.01 && p.y < 0.99);
+  const sep = Math.hypot(lm[11].x - lm[12].x, lm[11].y - lm[12].y);
+  const torso = Math.hypot((lm[11].x + lm[12].x - lm[23].x - lm[24].x) / 2, (lm[11].y + lm[12].y - lm[23].y - lm[24].y) / 2);
+  res.side = torso > 0 && sep / torso >= 0.5;
+  const ys = lm.filter((p) => (p.visibility ?? 1) > 0.4).map((p) => p.y);
+  const span = Math.max(...ys) - Math.min(...ys);
+  res.distance = span > 0.42 && span < 0.97;
+  // knees rise and fall in turn: track the height difference between them
+  kneeHist.push({ t: performance.now(), k: lm[25].y - lm[26].y });
+  while (kneeHist.length && performance.now() - kneeHist[0].t > 2500) kneeHist.shift();
+  const ks = kneeHist.map((e) => e.k);
+  res.pedal = ks.length > 10 && Math.max(...ks) - Math.min(...ks) > 0.04;
+  return res;
+}
+
 function evaluate(lm, video, luma, kneeHist) {
   const res = {};
   res.landscape = video.videoWidth > video.videoHeight;
   res.light = luma > 55;
-  if (!lm) return { ...res, frame: false, side: false, distance: false, pedal: false };
+  if (!lm) return { ...res, frame: false, side: false, distance: false, pedal: false, landscape: state?.view === "front" || res.landscape };
+  if (state?.view === "front") return evaluateFront(lm, res, kneeHist);
   const zl = (lm[23].z + lm[25].z) / 2, zr = (lm[24].z + lm[26].z) / 2;
   const s = zl < zr ? 0 : 1; // near side
   const need = ["shoulder", "hip", "knee", "ankle", "heel", "toe", "wrist"].map((k) => lm[IDX[k][s]]);
@@ -71,7 +102,7 @@ function evaluate(lm, video, luma, kneeHist) {
 
 function renderChecks(res) {
   const list = $("#live-checks");
-  list.replaceChildren(...CHECKS.map((c) => {
+  list.replaceChildren(...checksFor().map((c) => {
     const pass = res ? !!res[c.id] : null;
     return h("li", { dataset: { pass: pass == null ? "" : String(pass) } },
       h("span", { class: "state" }, icon(pass ? "check-bold" : pass === false ? "x-bold" : "loader-circle")),
@@ -128,11 +159,18 @@ function loop() {
     }
     if (++state.frame % 15 === 0) state.luma = measureLuma(video, state.scratch);
     const res = evaluate(lm, video, state.luma, state.kneeHist);
-    state.ready = CHECKS.every((c) => res[c.id]);
+    state.ready = checksFor().every((c) => res[c.id]);
     if (state.frame % 6 === 0) renderChecks(res);
     const { ctx, width, height } = fitCanvas(canvas);
     ctx.clearRect(0, 0, width, height);
-    if (lm) {
+    if (lm && state.view === "front") {
+      const joints = {};
+      for (const k of ["shoulder", "hip", "knee", "ankle", "toe"]) {
+        joints[`left_${k}`] = [lm[IDX[k][0]].x, lm[IDX[k][0]].y];
+        joints[`right_${k}`] = [lm[IDX[k][1]].x, lm[IDX[k][1]].y];
+      }
+      drawFront(ctx, { joints, angles: {} }, containRect(video.videoWidth, video.videoHeight, width, height), { layers: { paths: false } });
+    } else if (lm) {
       const s = res.side_index;
       const joints = Object.fromEntries(Object.entries(IDX).map(([k, ix]) => [k, [lm[ix[s]].x, lm[ix[s]].y]]));
       const ang = { knee: kneeAngle(lm[IDX.hip[s]], lm[IDX.knee[s]], lm[IDX.ankle[s]]), hip: kneeAngle(lm[IDX.shoulder[s]], lm[IDX.hip[s]], lm[IDX.knee[s]]) };
@@ -221,15 +259,15 @@ export function closeLive() {
   if (dlg.open) dlg.close();
 }
 
-/** Open the live check. `onDone(file)` receives the recording. */
-export async function openLive(onDone) {
+/** Open the live check. `onDone(file)` receives the recording. opts.view: "side" (default) or "front". */
+export async function openLive(onDone, opts = {}) {
   const dlg = $("#dlg-live");
   if (!navigator.mediaDevices?.getUserMedia) {
     toast("Camera access needs a secure page. Open the studio at http://127.0.0.1 on this computer.", { tone: "error" });
     return;
   }
   closeLive(); // never run two sessions (and two camera streams) at once
-  const session = state = { onDone, kneeHist: [], frame: 0, luma: 128, lastTime: -1, scratch: h("canvas", { width: 32, height: 18 }) };
+  const session = state = { onDone, view: opts.view === "front" ? "front" : "side", kneeHist: [], frame: 0, luma: 128, lastTime: -1, scratch: h("canvas", { width: 32, height: 18 }) };
   const btn = $("#btn-record");
   btn.disabled = true;
   btn.replaceChildren(icon("circle-dot"), "Record 30 s");

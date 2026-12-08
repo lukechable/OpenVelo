@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
-from src import coach, engine, fit_profiles as fp, pose_backends as pb, report, video_export  # noqa: E402
+from src import coach, engine, fit_profiles as fp, frontal, pose_backends as pb, report, video_export  # noqa: E402
 
 VERSION = "3.0.0"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -230,6 +230,19 @@ def _save_upload(upload, dest):
             out.write(chunk)
 
 
+VIEWS = ('side', 'front')
+
+
+def _check_view(view, media_type=None):
+    """Camera view for a fit: 'side' (default) or 'front' (front/rear, see src/frontal.py)."""
+    view = (view or 'side').strip().lower()
+    if view not in VIEWS:
+        raise HTTPException(400, f"Unknown camera view '{view[:20]}'. Choose 'side' or 'front'.")
+    if view == 'front' and media_type == 'image':
+        raise HTTPException(400, "Front-view analysis needs a video of you pedalling, not a photo.")
+    return view
+
+
 def _check_inputs(profile, backend, crank_mm, rider_height):
     if profile not in fp.PROFILES:
         raise HTTPException(400, f"Unknown riding style '{profile}'")
@@ -297,7 +310,9 @@ def _run_job(jid, sid, media_path, media_type, params, source, title, rider):
                 frac = min(1.0, max(0.0, frac)) if math.isfinite(frac) else 0.0
                 _set_job(jid, progress=round(frac, 3), message=msg, stage=stage)
 
-            if media_type == 'video':
+            if media_type == 'video' and params.pop('view', 'side') == 'front':
+                res = frontal.analyze_front_video(media_path, progress_cb=cb, **params)
+            elif media_type == 'video':
                 res = engine.analyze_video(media_path, progress_cb=cb, **params)
             else:
                 params = {k: v for k, v in params.items()
@@ -377,11 +392,19 @@ def create_job(
     rider_name: Optional[str] = Form(""),
     flexibility: str = Form("average"),
     pains: Optional[str] = Form(""),
+    view: Optional[str] = Form("side"),
 ):
     _check_inputs(profile, backend, crank_mm, rider_height)
+    view = _check_view(view)
     if flexibility not in fp.FLEXIBILITY:
         flexibility = 'average'
     pain_list = [p for p in (pains or '').split(',') if p in fp.PAINS]
+
+    if view == 'front':
+        # Reject a front-view photo before anything is written to disk
+        name = (file.filename if file and file.filename else sample_id) or ''
+        if name.lower().endswith(IMAGE_EXT):
+            _check_view(view, 'image')
 
     sid = datetime.now().strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:6]
     sdir = _session_dir(sid)
@@ -417,7 +440,7 @@ def create_job(
         raise HTTPException(400, "Choose a video or photo to analyse.")
 
     params = dict(profile_key=profile, backend=backend, crank_mm=crank_mm, rider_height_cm=rider_height,
-                  flexibility=flexibility, pains=pain_list)
+                  flexibility=flexibility, pains=pain_list, view=view)
     rider = {'name': (rider_name or '').strip()[:60], 'height_cm': rider_height, 'crank_mm': crank_mm}
     jid = uuid.uuid4().hex
     with JOBS_LOCK:
@@ -522,8 +545,12 @@ def rescore(sid: str, req: RescoreRequest):
     if req.profile not in fp.PROFILES:
         raise HTTPException(400, f"Unknown riding style '{req.profile}'")
     data = _load(sid)
-    engine.score_result(data, req.profile, req.flexibility if req.flexibility in fp.FLEXIBILITY else 'average',
-                        [p for p in req.pains if p in fp.PAINS])
+    flex = req.flexibility if req.flexibility in fp.FLEXIBILITY else 'average'
+    pains = [p for p in req.pains if p in fp.PAINS]
+    if data.get('mode') == 'front':
+        frontal.score_front(data, req.profile, flex, pains)
+    else:
+        engine.score_result(data, req.profile, flex, pains)
     data['coach'] = {'text': coach.coach_notes(data['recommendations'], data['profile_name'])}
     _save(sid, data)
     return data
@@ -535,8 +562,9 @@ def session_pdf(sid: str):
     sdir = _session_dir(sid)
     snaps = {k: os.path.join(sdir, 'snapshots', f'{k}.jpg') for k in (data.get('snapshots') or {})}
     snaps = {k: p for k, p in snaps.items() if os.path.isfile(p)}
-    pdf = report.generate_fit_report(data, snaps, coach_text=(data.get('coach') or {}).get('text'),
-                                     rider_name=(data.get('rider') or {}).get('name') or '')
+    make = report.generate_front_report if data.get('mode') == 'front' else report.generate_fit_report
+    pdf = make(data, snaps, coach_text=(data.get('coach') or {}).get('text'),
+               rider_name=(data.get('rider') or {}).get('name') or '')
     name = f"openvelo-fit-{sid}.pdf"
     return Response(pdf, media_type='application/pdf',
                     headers={'Content-Disposition': f'attachment; filename="{name}"'})
@@ -548,6 +576,9 @@ def session_video(sid: str):
     data = _load(sid)
     if data.get('mode') == 'image' or (data.get('source') or {}).get('type') == 'image':
         raise HTTPException(400, "Analysis videos are only available for video fits.")
+    if data.get('mode') == 'front':
+        raise HTTPException(400, "Analysis videos are only available for side-view fits. Use the PDF report for "
+                                 "a front-view fit.")
     out = os.path.join(_session_dir(sid), 'analysis.mp4')
     if not os.path.isfile(out):
         path = _media_path(sid, data)
@@ -578,8 +609,10 @@ def analyze_media(
     backend: str = Form("auto"),
     crank_mm: float = Form(172.5),
     rider_height: Optional[float] = Form(None),
+    view: Optional[str] = Form("side"),
 ):
     _check_inputs(profile, backend, crank_mm, rider_height)
+    view = _check_view(view)
     tmp = None
     try:
         if file and file.filename:
@@ -596,7 +629,11 @@ def analyze_media(
             raise HTTPException(400, "Choose a video or photo to analyse.")
         with WORKER:
             if path.lower().endswith(IMAGE_EXT):
+                _check_view(view, 'image')
                 res = engine.analyze_image(path, profile_key=profile, backend=backend)
+            elif view == 'front':
+                res = frontal.analyze_front_video(path, profile_key=profile, backend=backend, crank_mm=crank_mm,
+                                                  rider_height_cm=rider_height)
             else:
                 res = engine.analyze_video(path, profile_key=profile, backend=backend, crank_mm=crank_mm,
                                            rider_height_cm=rider_height)

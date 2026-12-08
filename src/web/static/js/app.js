@@ -3,17 +3,18 @@ import {
   $, $$, h, icon, api, upload, toast, store, deg, mm, num0, pct, dateFmt, clock,
   statusBadge, reducedMotion,
 } from "./util.js";
-import { poseAt, drawPose, fitCanvas, containRect } from "./overlay.js";
+import { poseAt, drawPose, drawFront, fitCanvas, containRect } from "./overlay.js";
 import { renderStrokeChart, chartTitle } from "./chart.js";
 import { renderPosture, backStatus } from "./posture.js";
 import { openLive, initLive, closeLive } from "./live.js";
 import { logoAnim, loaderBlock } from "./logo.js";
 import { createIntake } from "./intake.js";
+import { isFront, renderChecks, renderFindings, renderSummary, frontReadouts, renderKneeTrace, compareRows } from "./front.js";
 
 const app = {
   config: null,
   demo: null,
-  wizard: { profile: null, flexibility: "average", pains: new Set(), file: null, sample: null },
+  wizard: { profile: null, flexibility: "average", pains: new Set(), file: null, sample: null, view: "side" },
   fit: null,          // current session data
   player: null,       // video/overlay controller
   pendingDeletes: new Set(), // ids hidden from lists until their delete runs (or is undone)
@@ -152,7 +153,8 @@ function fitListItem(s) {
       thumb,
       h("div", { style: "min-width:0" },
         h("div", { class: "fit-item-title" }, `${s.rider_name || s.title || "Fit"} · ${app.config.profiles[s.profile]?.short || s.profile_name}`),
-        h("div", { class: "fit-item-meta" }, `${dateFmt(s.created)} · ${s.mode === "image" ? "Photo" : "Video"}`)),
+        h("div", { class: "fit-item-meta" }, s.mode === "front" ? h("span", { class: "badge badge-accent" }, "Front view") : "",
+          `${dateFmt(s.created)} · ${s.mode === "image" ? "Photo" : "Video"}`)),
       h("span", { class: "score-pill", "aria-label": `Score ${s.score ?? "not available"}` }, s.score ?? "–")));
 }
 
@@ -273,13 +275,14 @@ function setFile(file, sample = null) {
   const media = isImage ? h("img", { src, alt: `Preview of ${name}` }) : h("video", { src, muted: true, playsinline: true, controls: true, preload: "metadata" });
   $("#file-media").replaceChildren(media);
   const size = file ? `${(file.size / 1e6).toFixed(1)} MB` : "";
+  if (sample && w.view === "front") addCheck(false, "The sample ride is filmed side-on, so front-view results from it only demonstrate the pipeline.");
 
   if (isImage) {
     media.addEventListener("load", () => {
       if (!media.isConnected) return; // a newer file was picked
       $("#file-meta").textContent = [`${media.naturalWidth} × ${media.naturalHeight}`, size].filter(Boolean).join(" · ");
       addCheck(media.naturalWidth >= media.naturalHeight, media.naturalWidth >= media.naturalHeight ? "Landscape photo" : "Portrait photo. Landscape frames the bike better");
-      addCheck(false, "A photo gives a static check only. Use a video for the full pedal-stroke analysis.");
+      addCheck(false, w.view === "front" ? "Front-view analysis needs a video. Choose a video, or switch to Side view for a photo check." : "A photo gives a static check only. Use a video for the full pedal-stroke analysis.");
     }, { once: true });
   } else {
     media.addEventListener("loadedmetadata", () => {
@@ -288,7 +291,8 @@ function setFile(file, sample = null) {
       $("#file-meta").textContent = [isFinite(d) ? `${d.toFixed(1)} s` : null, media.videoWidth ? `${media.videoWidth} × ${media.videoHeight}` : null, size].filter(Boolean).join(" · ");
       if (isFinite(d)) addCheck(d >= 8, d >= 8 ? "Long enough for 10+ pedal strokes" : "Short clip. 20–30 s gives tighter results");
       if (isFinite(d) && d > 45) addCheck(false, "Only the first 45 seconds are analysed");
-      if (media.videoWidth) addCheck(media.videoWidth >= media.videoHeight, media.videoWidth >= media.videoHeight ? "Landscape orientation" : "Portrait video. The bike may be cut off. Landscape works best");
+      if (media.videoWidth && w.view === "front") addCheck(true, `${media.videoWidth >= media.videoHeight ? "Landscape" : "Portrait"} orientation. Either works for a front view`);
+      else if (media.videoWidth) addCheck(media.videoWidth >= media.videoHeight, media.videoWidth >= media.videoHeight ? "Landscape orientation" : "Portrait video. The bike may be cut off. Landscape works best");
     }, { once: true });
     media.addEventListener("error", () => {
       if (!media.isConnected) return;
@@ -306,6 +310,11 @@ async function submitFit(e) {
     $("#dropzone").focus();
     return;
   }
+  const isImage = w.file ? w.file.type.startsWith("image/") || /\.(jpe?g|png|webp)$/i.test(w.file.name) : /\.(jpe?g|png|webp)$/i.test(w.sample);
+  if (w.view === "front" && isImage) {
+    setVideoError("Front-view analysis needs a video of you pedalling. Choose a video, or switch to Side view.");
+    return;
+  }
   const form = new FormData();
   if (w.file) form.append("file", w.file);
   else form.append("sample_id", w.sample);
@@ -317,6 +326,7 @@ async function submitFit(e) {
   const height = store.get("height", "");
   if (height) form.append("rider_height", height);
   form.append("rider_name", store.get("name", ""));
+  form.append("view", w.view === "front" ? "front" : "side");
 
   const btn = $("#btn-analyze");
   btn.disabled = true;
@@ -336,6 +346,21 @@ async function submitFit(e) {
     uploading = false;
     btn.disabled = false;
   }
+}
+
+/** Side or front camera view for the next fit: filming guidance and file checks follow it. */
+function setView(view) {
+  const w = app.wizard;
+  w.view = view === "front" ? "front" : "side";
+  $$('#view-choices input').forEach((r) => (r.checked = r.value === w.view));
+  $("#front-guide").hidden = w.view !== "front";
+  $("#view-hint").textContent = w.view === "front"
+    ? "Front view measures knee tracking, left/right symmetry, pelvic tilt and sway. Film it after your side-view fit."
+    : "Side view measures saddle height, reach and back angles. Do it first.";
+  $("#video-sub").textContent = w.view === "front"
+    ? "MP4, MOV or WebM, 10–60 seconds, filmed from directly in front of (or behind) the rider."
+    : "MP4, MOV or WebM, 10–60 seconds. A side-on photo also works for a quick static check.";
+  if (w.file || w.sample) setFile(w.file, w.sample); // refresh the orientation/photo checks
 }
 
 function initWizard() {
@@ -372,7 +397,9 @@ function initWizard() {
   });
   $("#btn-change-file").addEventListener("click", () => { setFile(null); input.value = ""; input.click(); });
   $("#btn-use-sample").addEventListener("click", () => setFile(null, "videos/testvideo2.mp4"));
-  $("#btn-live").addEventListener("click", () => openLive((file) => { setFile(file); toast("Recording ready. Check it, then analyse.", { tone: "success" }); }));
+  $("#btn-live").addEventListener("click", () => openLive((file) => { setFile(file); toast("Recording ready. Check it, then analyse.", { tone: "success" }); }, { view: app.wizard.view }));
+  $$('#view-choices input').forEach((r) => r.addEventListener("change", () => setView(r.value)));
+  setView(app.wizard.view);
 }
 
 // ======================================================================
@@ -465,7 +492,7 @@ async function showFit(id, seq) {
   }
   if (staleRoute(seq)) return; // the rider moved on (another fit or view) while this loaded
   app.fit = data;
-  document.title = `${data.rider?.name || "Fit report"} · ${data.profile_name} · OpenVelo`;
+  document.title = `${data.rider?.name || "Fit report"} · ${isFront(data) ? "Front view" : data.profile_name} · OpenVelo`;
   renderFitHeader(data);
   renderSide(data);
   renderSnapshots(data);
@@ -483,13 +510,14 @@ function renderFitHeader(d) {
   $("#fit-meta").replaceChildren(
     h("span", {}, dateFmt(d.created)),
     h("span", { "aria-hidden": "true" }, "·"),
-    h("span", {}, d.mode === "image" ? "Photo" : `${num0(d.quality?.duration_s)} s video`),
+    h("span", {}, d.mode === "image" ? "Photo" : `${isFront(d) ? "Front view · " : ""}${num0(d.quality?.duration_s)} s video`),
     qBadge || "");
   const sel = $("#fit-profile");
   sel.replaceChildren(...Object.entries(app.config.profiles).map(([k, p]) => h("option", { value: k, selected: k === d.profile }, p.short)));
+  sel.hidden = isFront(d); // riding-style targets don't apply to the front view
   $("#btn-pdf").href = `/api/sessions/${d.id}/report.pdf`;
   $("#btn-video").href = `/api/sessions/${d.id}/analysis.mp4`;
-  $("#btn-video").hidden = !d.posture?.available;
+  $("#btn-video").hidden = !d.posture?.available || isFront(d);
   $("#btn-delete").hidden = d.id === "demo";
 }
 
@@ -501,7 +529,48 @@ function scoreVerdict(score) {
   return ["Needs work", "Start with the first adjustment and re-test after each change."];
 }
 
+/** Card headings that change between side- and front-view reports. */
+function cardTitles(front) {
+  const set = (sel, side, fr) => {
+    const h2 = $(sel).closest(".card").querySelector("h2");
+    const text = [...h2.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+    if (text) text.textContent = front ? fr : side;
+  };
+  set("#plan", "Adjustment plan", "Findings");
+  set("#metrics", "Measurements", "Front-view measurements");
+  set("#biomech", "Pedalling", "Pedalling & symmetry");
+  const cap = $("#metrics").closest(".card").querySelector(".card-head .t-caption");
+  if (cap) cap.textContent = front ? "Graded only where evidence allows" : "95% range";
+}
+
+function renderFrontSide(d) {
+  cardTitles(true);
+  renderSummary($("#score-card"), d);
+  renderFindings($("#plan"), d);
+  $("#simulator").hidden = true;
+  renderChecks($("#metrics"), d);
+  const fr = d.frontal || {};
+  const kv = (label, value) => h("div", { class: "readout" }, h("div", { class: "readout-label" }, label), h("div", { class: "readout-value" }, value));
+  $("#biomech").replaceChildren(...frontReadouts(d).map(([k, v]) => kv(k, v)),
+    h("p", { class: "t-caption", style: "grid-column: 1 / -1" },
+      fr.scale?.source ? `Millimetres scaled from ${fr.scale.source}; approximate.` : "Add your height when starting a fit to see millimetres. Distances are % of hip width."));
+  const q = d.quality || {};
+  const qItems = [];
+  if (q.detection_rate != null) qItems.push([q.detection_rate >= 0.8, `Rider found in ${pct(q.detection_rate)} of ${num0(q.frames_analysed)} frames`]);
+  if (q.frontal_ratio != null) qItems.push([q.frontal_ratio >= 0.5, q.frontal_ratio >= 0.5 ? `Camera faces the rider (${fr.camera === "rear" ? "from behind" : "from the front"})` : "Camera looks side-on, not frontal"]);
+  const r2 = Object.values(q.phase_r2 || {}).filter((v) => v != null);
+  if (r2.length) qItems.push([Math.min(...r2) >= 0.8, `Stroke model fit from knee height: R² ${Math.min(...r2).toFixed(2)}`]);
+  if (q.swaps_fixed) qItems.push([true, `${q.swaps_fixed} left/right label swaps corrected`]);
+  (d.warnings || []).forEach((w) => qItems.push([false, w]));
+  $("#quality").replaceChildren(...qItems.map(([ok, text]) => h("li", { class: ok ? "ok" : "warn" }, icon(ok ? "circle-check" : "triangle-alert"), text)));
+  const g = q.grade;
+  $("#quality-badge").replaceChildren(g ? h("span", { class: `badge ${g === "good" ? "badge-ok" : g === "fair" ? "badge-watch" : "badge-fix"}` }, `${g[0].toUpperCase()}${g.slice(1)}`) : "");
+  renderCoach(d.coach);
+}
+
 function renderSide(d) {
+  if (isFront(d)) return renderFrontSide(d);
+  cardTitles(false);
   // Score
   const [title, sub] = scoreVerdict(d.score);
   const C = 2 * Math.PI * 48;
@@ -635,6 +704,17 @@ function currentJoint() {
 
 function renderChart() {
   const d = app.fit;
+  const front = isFront(d);
+  $("#front-card").hidden = !front;
+  if (front) {
+    $("#chart-card").hidden = true;
+    $("#posture-card").hidden = true;
+    app.posture = app.chart = null;
+    app.frontChart = renderKneeTrace($("#front-chart"), $("#front-table"), $("#front-key"), d.frontal);
+    app.player?.redraw();
+    return;
+  }
+  app.frontChart = null;
   const card = $("#chart-card");
   app.posture = d ? renderPosture($("#posture-card"), d, (t) => app.player?.seekTo(t)) : null;
   card.hidden = !d?.stroke;
@@ -653,8 +733,13 @@ function setupPlayer(d) {
   const canvas = $("#stage-canvas");
   const msg = $("#stage-message");
   const track = d.track;
-  const layers = { skeleton: true, angles: true, crank: true, back: true };
-  $$("#layer-toggles button").forEach((b) => (layers[b.dataset.layer] = b.getAttribute("aria-pressed") === "true"));
+  const front = isFront(d);
+  const layers = { skeleton: true, angles: true, crank: true, back: true, paths: true, pelvis: true };
+  const frontLayers = ["skeleton", "paths", "pelvis"];
+  $$("#layer-toggles button").forEach((b) => {
+    layers[b.dataset.layer] = b.getAttribute("aria-pressed") === "true";
+    b.hidden = front ? !frontLayers.includes(b.dataset.layer) : ["paths", "pelvis"].includes(b.dataset.layer);
+  });
   msg.hidden = true;
   $("#stage-notice").hidden = true;
   img.hidden = true;
@@ -694,7 +779,7 @@ function setupPlayer(d) {
   notice.textContent = `Past the analysed section (first ${Math.round(trackEnd)} s)`;
 
   // Leg-extension events for scrubber ticks and the B shortcut
-  const target = d.stroke?.events?.knee_ext_at;
+  const target = front ? 180 : d.stroke?.events?.knee_ext_at; // front: the left knee's lowest point
   const bdcTimes = [];
   if (track.theta && target != null) {
     for (let i = 1; i < track.theta.length; i++) {
@@ -721,8 +806,28 @@ function setupPlayer(d) {
     if (notice.hidden !== !past) notice.hidden = !past;
     if (past) {
       app.chart?.setCursor(null);
+      app.frontChart?.setCursor(null, null);
       app.posture?.(null);
       $("#hud-chips").replaceChildren();
+    } else if (front) {
+      const rect = containRect(track.size[0], track.size[1], width, height);
+      const pose = poseAt(track, t);
+      const trails = {};
+      for (const s of ["left", "right"]) {
+        const arr = track.joints[`${s}_knee`];
+        if (!arr) continue;
+        trails[s] = [];
+        for (let k = Math.max(0, pose.index - 18); k <= pose.index; k++) if (arr[k]) trails[s].push(arr[k]);
+      }
+      drawFront(ctx, pose, rect, { layers, paths: track.paths, trails });
+      const thR = track.theta_right?.[pose.index] ?? null;
+      app.frontChart?.setCursor(pose.theta, thR);
+      const chip = (k, v) => h("span", { class: "hud-chip" }, h("span", { class: "k" }, k), v);
+      const tilt = pose.angles.pelvis;
+      $("#hud-chips").replaceChildren(
+        pose.theta != null ? chip("Left crank", `${Math.round(pose.theta)}°`) : "",
+        tilt != null ? chip("Pelvis", `${Math.abs(tilt).toFixed(1)}°${Math.abs(tilt) < 0.25 ? "" : tilt > 0 ? " L low" : " R low"}`) : "",
+        chip("View", track.camera === "rear" ? "Behind" : "Front"));
     } else {
       const rect = containRect(track.size[0], track.size[1], width, height);
       const pose = poseAt(track, t);
@@ -934,14 +1039,18 @@ function deleteFit() {
 
 async function openCompare() {
   const d = app.fit;
-  const sessions = (await loadSessions()).filter((s) => s.id !== d.id);
-  if (app.config.demo_available && d.id !== "demo") sessions.push({ id: "demo", title: "Sample fit", profile_name: "", created: null });
+  const front = isFront(d);
+  // Front-view fits only compare with front-view fits (and side with side)
+  const sessions = (await loadSessions()).filter((s) => s.id !== d.id && (s.mode === "front") === front);
+  if (app.config.demo_available && d.id !== "demo" && !front) sessions.push({ id: "demo", title: "Sample fit", profile_name: "", created: null });
   const sel = $("#compare-with");
   if (!sessions.length) {
-    toast("Save at least two fits to compare them. Make an adjustment, then record again.");
+    toast(front
+      ? "Front-view fits compare with other front-view fits only. Record another front view after a change, then compare."
+      : "Save at least two fits to compare them. Make an adjustment, then record again.");
     return;
   }
-  sel.replaceChildren(...sessions.map((s) => h("option", { value: s.id }, s.id === "demo" ? "Sample fit" : `${dateFmt(s.created)} · ${app.config.profiles[s.profile]?.short || s.profile_name} · score ${s.score ?? "–"}`)));
+  sel.replaceChildren(...sessions.map((s) => h("option", { value: s.id }, s.id === "demo" ? "Sample fit" : s.mode === "front" ? `${dateFmt(s.created)} · Front view` : `${dateFmt(s.created)} · ${app.config.profiles[s.profile]?.short || s.profile_name} · score ${s.score ?? "–"}`)));
   const draw = async () => {
     const id = sel.value;
     let other;
@@ -952,6 +1061,24 @@ async function openCompare() {
       return false;
     }
     if (sel.value !== id) return false; // a newer choice is loading
+    if (front || isFront(other)) {
+      if (!(front && isFront(other))) {
+        $("#compare-table").replaceChildren(h("p", { class: "field-error" }, icon("triangle-alert", "icon icon-sm"), "Front-view and side-view fits measure different things, so they can't be compared."));
+        return;
+      }
+      const notes = [];
+      if (other.frontal?.unit !== d.frontal?.unit) notes.push("One fit is in millimetres and the other in % of hip width (no height given), so the numbers aren't directly comparable.");
+      if (other.backend && d.backend && other.backend !== d.backend) notes.push(`These fits used different pose engines (${other.backend_name} and ${d.backend_name}).`);
+      const cls = { good: "delta-good", bad: "delta-bad" };
+      $("#compare-table").replaceChildren(
+        ...notes.map((n) => h("p", { class: "field-error", style: "margin-bottom: var(--s-3)" }, icon("triangle-alert", "icon icon-sm"), n)),
+        h("table", { class: "data-table compare-table" },
+          h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Measurement"), h("th", { scope: "col" }, "Earlier"), h("th", { scope: "col" }, "This fit"), h("th", { scope: "col" }, "Change"))),
+          h("tbody", {}, compareRows(d, other).map(([label, b, a, delta, v]) => h("tr", {},
+            h("th", { scope: "row" }, label), h("td", {}, b), h("td", {}, a),
+            h("td", { class: cls[v] || "" }, delta, v === "good" ? " · more even" : v === "bad" ? " · less even" : ""))))));
+      return;
+    }
     const rows = Object.entries(app.config.metrics).map(([k, meta]) => {
       const a = d.metrics[k], b = other.metrics[k];
       if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
@@ -1096,10 +1223,12 @@ async function boot() {
   $(".skip-link").addEventListener("click", (e) => { e.preventDefault(); $("#main").focus(); });
   endSplash();
   let lastW = 0;
-  new ResizeObserver(([e]) => {
+  const ro = new ResizeObserver(([e]) => {
     const w = Math.round(e.contentRect.width);
-    if (w !== lastW && app.fit && parseHash().view === "fit") { lastW = w; renderChart(); }
-  }).observe($("#chart"));
+    if (w > 0 && w !== lastW && app.fit && parseHash().view === "fit") { lastW = w; renderChart(); }
+  });
+  ro.observe($("#chart"));
+  ro.observe($("#front-chart")); // only one of the two is visible at a time
   await route();
 }
 
