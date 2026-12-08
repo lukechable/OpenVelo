@@ -96,7 +96,7 @@ def _bike_section(pdf, bf):
         tgt = bf.get('target_saddle_mm')
         rows.append(('Video: knee angle (Holmes, dynamic)', f"{tgt:.0f} mm" if tgt is not None else
                      (f"{v['step_mm']:+.0f} mm" if v.get('step_mm') else 'keep'),
-                     f"knee bend at bottom {v['knee_flex_bdc']:.0f} deg; 25-35 deg static ~ 30-40 deg riding"))
+                     f"knee bend at bottom {v['knee_flex_bdc']:.0f} deg; 25-35 deg static ~ 30-40 deg riding at easy-steady effort"))
     for f in bf.get('formulas') or []:
         rng = f.get('range')
         val = f"{rng[0]:.0f}-{rng[1]:.0f} mm" if rng else f"{f['mm']:.0f} mm"

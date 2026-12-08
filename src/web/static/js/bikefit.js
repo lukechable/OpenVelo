@@ -52,7 +52,7 @@ function methodTable(bf) {
     const tgt = bf.target_saddle_mm;
     const val = tgt != null ? mm(tgt) : v.step_mm ? `${v.step_mm > 0 ? "Raise" : "Lower"} ${Math.abs(round0(v.step_mm))} mm` : v.step_mm === 0 ? "Keep" : "–";
     rows.push(h("tr", { class: "bike-row-video" },
-      h("th", { scope: "row" }, "Video: your knee angle", h("small", {}, `Holmes method, measured while riding: ${deg(v.knee_flex_bdc, 0)} of knee bend at the bottom (25–35° static ≈ 30–40° riding)`)),
+      h("th", { scope: "row" }, "Video: your knee angle", h("small", {}, `Holmes method, measured while riding: ${deg(v.knee_flex_bdc, 0)} of knee bend at the bottom (25–35° static ≈ 30–40° riding at easy–steady effort)`)),
       h("td", {}, val)));
   }
   for (const f of bf.formulas || []) {
