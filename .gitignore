@@ -5,3 +5,4 @@ __pycache__/
 output/
 .DS_Store
 assets/demo/analysis.mp4
+.claude/worktrees/
