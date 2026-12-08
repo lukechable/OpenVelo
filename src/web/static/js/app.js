@@ -9,6 +9,7 @@ import { renderPosture, backStatus } from "./posture.js";
 import { openLive, initLive, closeLive } from "./live.js";
 import { logoAnim, loaderBlock } from "./logo.js";
 import { createIntake } from "./intake.js";
+import { renderExtended } from "./extended.js";
 
 const app = {
   config: null,
@@ -542,11 +543,14 @@ function renderSide(d) {
     kv("Ankle range", deg(b.ankle_range, 0)),
     kv("Hip rock", mm(b.hip_rock_mm)),
     kv("Knee vs pedal at 3 o'clock", mm(b.kops_mm, true)),
-    kv("Knee at bottom (180°)", deg(b.knee_at_bdc)));
+    kv("Knee at bottom (180°)", deg(b.knee_at_bdc)),
+    kv("Hip sway (fore–aft)", mm(b.hip_sway_mm)));
   if (d.mode === "video") {
     $("#biomech").append(h("p", { class: "t-caption", style: "grid-column: 1 / -1" },
       b.scale_source ? `Millimetres scaled from ${b.scale_source}.` : "Add your height when starting a fit to see millimetre values."));
   }
+
+  renderExtended($("#extended-card"), d);
 
   // Quality
   const q = d.quality || {};

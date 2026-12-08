@@ -203,6 +203,8 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
         pdf.multi_cell(0, 5, _latin(r['detail']), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         pdf.ln(1)
 
+    _extended_section(pdf, result)
+
     if result.get('warnings'):
         pdf.section('Capture quality notes')
         pdf.set_font('Helvetica', 'I', 9)
@@ -222,3 +224,100 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
         with open(output_path, 'wb') as fh:
             fh.write(data)
     return data
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and v == v and v not in (float('inf'), float('-inf'))
+
+
+def _signed(v):
+    return f"{v:+.0f} deg" if _num(v) else '-'
+
+
+def _pitch(hd):
+    """Heel drop (+ = heel below toe) in words."""
+    if not _num(hd):
+        return ''
+    if abs(hd) < 2:
+        return 'foot level'
+    return f"heel down {hd:.0f} deg" if hd > 0 else f"toe down {-hd:.0f} deg"
+
+
+def _extended_section(pdf, result):
+    """'More measurements' (src/extended.py): informational, tolerant of fits saved before it existed."""
+    if result.get('mode') != 'video':
+        return
+    ext = result.get('extended') or {}
+    bio = result.get('biomech') or {}
+    rows = []
+
+    def val(d, k):
+        return ((d or {}).get(k) or {}).get('value')
+
+    ankle = ext.get('ankle')
+    for key, label in (('three', "Ankle at 3 o'clock"), ('bdc', 'Ankle at bottom (BDC)')):
+        a = val(ankle, f'ankle_{key}')
+        if _num(a):
+            rows.append((label, f"{a:.0f} deg", _pitch(val(ankle, f'heel_drop_{key}'))))
+    neck = ext.get('neck')
+    if neck and _num(neck.get('value')):
+        line = neck.get('line_deg')
+        rows.append(('Neck vs back', _signed(neck['value']),
+                     f"ear line {line:.0f} deg above level" if _num(line) else ''))
+    wrist = ext.get('wrist')
+    if wrist and _num(wrist.get('value')):
+        rows.append(('Wrist bend (side view)', _signed(wrist['value']), '+ = hand bent up'))
+    cad = ext.get('cadence')
+    if cad and _num(cad.get('cv_pct')):
+        rows.append(('Cadence variation', f"{cad['cv_pct']:.1f}%",
+                     f"{cad['min_rpm']:.0f}-{cad['max_rpm']:.0f} rpm by stroke"))
+    sm = ext.get('smoothness')
+    if sm:
+        rows.append(('Crank speed swing', f"{sm['uniformity_pct']:.0f}%" if sm.get('reliable') else '-',
+                     f"slowest near {sm['dead_spot_at']:.0f} deg" if sm.get('reliable') else 'not resolvable on this clip'))
+    if _num(bio.get('hip_sway_mm')):
+        rows.append(('Hip sway (fore-aft)', f"{bio['hip_sway_mm']:.0f} mm", 'periodic part, per stroke'))
+    drift = ext.get('drift') or {}
+    names = {'knee_ext': 'Knee extension', 'hip_closed': 'Hip angle (closed)', 'torso': 'Torso angle',
+             'back_roundness': 'Back roundness'}
+    drift_rows = []
+    for k, it in (drift.get('items') or {}).items() if drift.get('available') else ():
+        unit = ' pts' if it.get('unit') == 'pp' else ' deg'
+        ci = it.get('ci')
+        drift_rows.append((names.get(k, k), f"{it['change']:+.1f}{unit}" if _num(it.get('change')) else '-',
+                           ('Changed' if it.get('flagged') else 'Steady')
+                           + (f" (95% range {ci[0]:+.1f} to {ci[1]:+.1f})" if ci else '')))
+    if not rows and not drift_rows:
+        return
+    pdf.section('More measurements (informational)')
+    pdf.set_font('Helvetica', '', 9)
+    for label, v, note in rows:
+        pdf.cell(60, 5.5, _latin(label))
+        pdf.set_font('Helvetica', 'B', 9)
+        pdf.cell(30, 5.5, _latin(v))
+        pdf.set_font('Helvetica', '', 9)
+        pdf.set_text_color(90, 90, 90)
+        pdf.cell(0, 5.5, _latin(note), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_text_color(0, 0, 0)
+    if drift_rows:
+        pdf.ln(1)
+        pdf.set_font('Helvetica', 'B', 9)
+        pdf.cell(0, 6, _latin(f"Consistency over the clip ({drift.get('strokes')} strokes)"),
+                 new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        for label, v, note in drift_rows:
+            pdf.set_font('Helvetica', '', 9)
+            pdf.cell(60, 5.5, _latin(label))
+            pdf.set_font('Helvetica', 'B', 9)
+            pdf.cell(30, 5.5, _latin(v))
+            pdf.set_font('Helvetica', '', 9)
+            pdf.cell(0, 5.5, _latin(note), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(1)
+    pdf.set_font('Helvetica', 'I', 8)
+    pdf.set_text_color(110, 110, 110)
+    pdf.multi_cell(0, 4.5, _latin(
+        "These have no established targets for 2D video, so they don't change the fit or posture score. "
+        "Neck vs back: head tilt from the hip-shoulder line (+ = head up). Consistency: robust trend from the first "
+        "to the last strokes, flagged only when beyond noise and over 3 deg (2 points of back roundness); a short "
+        "clip mostly shows settling in, so film the end of a long interval to see fatigue."),
+        new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
