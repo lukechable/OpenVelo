@@ -155,10 +155,10 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
     who = f"Rider: {rider_name}   |   " if rider_name else ""
     eff = (result.get('effort_targets') or {}).get('label') or fp.EFFORTS.get(
         (result.get('rider') or {}).get('effort') or fp.DEFAULT_EFFORT, {}).get('label', '')
-    pdf.cell(0, 6, _latin(f"{who}Style: {prof['name']}   |   Effort: {eff}   |   {datetime.now():%d %b %Y %H:%M}   |   "
+    pdf.cell(0, 6, _latin(f"{who}Style: {prof['name']}   |   {datetime.now():%d %b %Y %H:%M}   |   "
                           f"Source: {result['mode']}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     bio = result.get('biomech') or {}
-    extras = []
+    extras = [f"Effort while filming: {eff}"] if eff else []
     if bio.get('cadence_rpm'):
         extras.append(f"Cadence {bio['cadence_rpm']:.0f} rpm")
     if bio.get('cycles_detected'):
@@ -233,7 +233,10 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
     acc = result.get('accuracy_deg') or fp.ACCURACY_DEG
     pdf.set_font('Helvetica', 'I', 8)
     pdf.set_text_color(90, 90, 90)
-    for n in notes + [fp.accuracy_note(acc).replace('±', '+/-')]:
+    acc_txt = fp.accuracy_note(acc)
+    if result.get('mode') != 'video':  # a photo has no stroke-bootstrap +/- to explain
+        acc_txt = acc_txt[acc_txt.index('Accuracy'):]
+    for n in notes + [acc_txt.replace('±', '+/-')]:
         pdf.multi_cell(0, 4.5, _latin(n), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_text_color(0, 0, 0)
 
