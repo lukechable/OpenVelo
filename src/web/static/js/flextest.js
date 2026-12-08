@@ -133,7 +133,7 @@ export function openFlexTest({ config, height = null, selfReport = "average", in
   const cfg = config.flex_tests;
   const state = {
     kea: initial?.kea ? keep(initial.kea, ["deficit_deg", "hip_flexion_deg", "knee_angle_deg", "trunk_deg", "other_thigh_deg", "side"]) : null,
-    toe_touch: initial?.toe_touch ? keep(initial.toe_touch, ["ftf_cm", "hip_flexion_deg", "knee_angle_deg", "height_assumed"]) : null,
+    toe_touch: initial?.toe_touch ? keep(initial.toe_touch, ["ftf_cm", "ftf_pct_height", "hip_flexion_deg", "knee_angle_deg", "height_assumed"]) : null,
     schober_cm: Number.isFinite(initial?.schober_cm) ? initial.schober_cm : null,
   };
   const busy = { kea: false, toe_touch: false };
@@ -151,7 +151,7 @@ export function openFlexTest({ config, height = null, selfReport = "average", in
     const t = tests();
     const p = resolveFlex(cfg, selfReport, t);
     const any = Object.keys(t).length > 0;
-    useBtn.disabled = !any || busy.kea || busy.toe_touch;
+    useBtn.disabled = !any || busy.kea || busy.toe_touch || !schErr.hidden;
     summary.replaceChildren(
       h("p", { class: "t-h3", style: "margin:0" }, `Your flexibility: ${LABEL[p.category]}`),
       h("p", { class: "t-small t-secondary", style: "margin:4px 0 0" }, !any
@@ -185,18 +185,22 @@ export function openFlexTest({ config, height = null, selfReport = "average", in
       if (height) form.append("height_cm", String(height));
       try {
         const r = await api("/api/flexibility", { method: "POST", body: form });
-        state[key] = r.category ? (key === "kea"
-          ? keep(r, ["deficit_deg", "hip_flexion_deg", "knee_angle_deg", "trunk_deg", "other_thigh_deg", "side"])
-          : keep(r, ["ftf_cm", "hip_flexion_deg", "knee_angle_deg", "height_assumed"])) : null;
+        // Only a graded photo replaces the test's result: a failed retake keeps the earlier one
+        const had = !!state[key];
+        if (r.category) {
+          state[key] = key === "kea"
+            ? keep(r, ["deficit_deg", "hip_flexion_deg", "knee_angle_deg", "trunk_deg", "other_thigh_deg", "side"])
+            : keep(r, ["ftf_cm", "ftf_pct_height", "hip_flexion_deg", "knee_angle_deg", "height_assumed"]);
+        }
         result.replaceChildren(
           r.image ? h("img", { src: r.image, alt: `Your ${title.toLowerCase()} photo, annotated` }) : "",
           values(key, r),
           r.warnings?.length ? h("ul", {}, r.warnings.map((w) => h("li", {}, icon("triangle-alert", "icon icon-sm"), w))) : "",
-          r.category ? "" : h("p", { class: "field-error" }, icon("triangle-alert", "icon icon-sm"), "This photo isn't a valid test, so it isn't used. Fix the points above and try again."));
+          r.category ? "" : h("p", { class: "field-error" }, icon("triangle-alert", "icon icon-sm"), `This photo isn't a valid test, so it isn't used${had ? " (your earlier result is kept)" : ""}. Fix the points above and try again.`));
         btn.querySelector("span").textContent = "Measure again";
       } catch (err) {
-        state[key] = null;
-        result.replaceChildren(h("p", { class: "field-error", role: "alert" }, icon("triangle-alert", "icon icon-sm"), err.message));
+        result.replaceChildren(h("p", { class: "field-error", role: "alert" }, icon("triangle-alert", "icon icon-sm"),
+          state[key] ? `${err.message} Your earlier result is kept.` : err.message));
       } finally {
         busy[key] = false;
         input.value = "";

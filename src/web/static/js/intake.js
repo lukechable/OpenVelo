@@ -174,7 +174,9 @@ function buildQuestions(cfg) {
           const m = chip.measured;
           const reply = m.source === "measured"
             ? `Measured: ${m.summary}. ${{ limited: "I'll open your hip and torso targets so the position stays sustainable.", average: "I'll use the standard targets.", flexible: "You can hold a lower position, so I'll tighten the targets slightly." }[m.category]}`
-            : "None of the photos was a valid test, so I'll keep your answer for now. You can re-test from your fit report.";
+            : m.tests?.kea || m.tests?.toe_touch
+              ? "None of the photos was a valid test, so I'll keep your answer for now. You can re-test from your fit report."
+              : `Noted: ${m.summary}. That's in the normal range, so your answer still sets your targets.`;
           return { value: m.category, also: { flexibility_test: { self_report: m.self_report, tests: m.tests, category: m.category, summary: m.summary, source: m.source } }, reply };
         }
         const key = chip ?? matchFirst(FLEX_WORDS, text);

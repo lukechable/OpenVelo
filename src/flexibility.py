@@ -136,16 +136,21 @@ def toe_touch_valid(t):
             and (hip is None or hip >= TOE_MIN_HIP_FLEX_DEG))
 
 
+def _round(v):
+    """Half-up rounding, matching the browser's Math.round (Python's round() is half-to-even)."""
+    return int(math.floor(v + 0.5))
+
+
 def _summary_kea(t):
-    return f"knee extension deficit {t['deficit_deg']:.0f}°"
+    return f"knee extension deficit {_round(t['deficit_deg'])}°"
 
 
 def _summary_toe(t):
     v = t['ftf_cm']
     if v > 0.5:
-        return f"fingertips {v:.0f} cm above the floor"
+        return f"fingertips {_round(v)} cm above the floor"
     if v < -0.5:
-        return f"reach {-v:.0f} cm past the floor"
+        return f"reach {_round(-v)} cm past the floor"
     return "fingertips reach the floor"
 
 
@@ -260,7 +265,8 @@ def validate(payload):
             raise ValueError("Toe touch test must be an object.")
         out['toe_touch'] = {'ftf_cm': _num(t, 'ftf_cm', -60, 150, True),
                             'hip_flexion_deg': _num(t, 'hip_flexion_deg', 0, 180),
-                            'knee_angle_deg': _num(t, 'knee_angle_deg', 0, 180)}
+                            'knee_angle_deg': _num(t, 'knee_angle_deg', 0, 180),
+                            'ftf_pct_height': _num(t, 'ftf_pct_height', -40, 90)}
         out['toe_touch'] = {a: b for a, b in out['toe_touch'].items() if b is not None}
         if t.get('height_assumed') is not None:
             out['toe_touch']['height_assumed'] = bool(t['height_assumed'])
@@ -411,8 +417,9 @@ def measure_toe_touch(kp, size, height_cm=None):
     if assumed:
         warnings.append(f"No height given, so centimetres assume {DEFAULT_HEIGHT_CM:.0f} cm. Add your height for a "
                         "better estimate (the category barely changes).")
-    out = {'test': 'toe_touch', 'side': side, 'ftf_cm': _r(ftf_cm), 'knee_angle_deg': _r(knee_angle),
-           'hip_flexion_deg': _r(hip_flex), 'height_assumed': assumed}
+    # Also as % of height: the scale-free number (cm only rescale it with the height)
+    out = {'test': 'toe_touch', 'side': side, 'ftf_cm': _r(ftf_cm), 'ftf_pct_height': _r(100 * ftf_cm / h_cm),
+           'knee_angle_deg': _r(knee_angle), 'hip_flexion_deg': _r(hip_flex), 'height_assumed': assumed}
     out['valid'] = toe_touch_valid(out)
     out['category'] = classify_toe_touch(out['ftf_cm']) if out['valid'] else None
     out['points'] = {'hip': hip[:2], 'knee': knee[:2], 'ankle': ankle[:2], 'wrist': wrist[:2],

@@ -411,3 +411,13 @@ def test_web_job_validates_flexibility_test(monkeypatch, tmp_path):
         r = c.post('/api/jobs', data={'sample_id': 'videos/testvideo1.mp4', 'flexibility_test': bad})
         assert r.status_code == 400
     assert not os.listdir(tmp_path)  # rejected before a session folder exists
+
+
+def test_toe_touch_height_proportion_and_summary_rounding():
+    m = fx.measure(toe_touch(8.75), SIZE, 'toe_touch', height_cm=175)
+    assert m['ftf_pct_height'] == pytest.approx(5.0, abs=0.3)   # 8.75 cm of 175 cm
+    _, tests = fx.validate({'tests': {'toe_touch': {k: m[k] for k in ('ftf_cm', 'ftf_pct_height', 'knee_angle_deg',
+                                                                      'hip_flexion_deg')}}})
+    assert 'ftf_pct_height' in tests['toe_touch']
+    # Half-up like the browser's Math.round (Python's round() would give 30)
+    assert fx.resolve('average', {'kea': _kea(30.5)})[1]['summary'] == 'knee extension deficit 31°'
