@@ -13,6 +13,7 @@ import { renderExtended } from "./extended.js";
 import { cleatTile, cleatNotes, kopsValue } from "./cleat.js";
 import { isFront, renderChecks, renderFindings, renderSummary, frontReadouts, renderKneeTrace, compareRows } from "./front.js";
 import { renderBikeCard } from "./bikefit.js";
+import { openFlexTest, flexLine, flexText } from "./flextest.js";
 
 const app = {
   config: null,
@@ -211,6 +212,9 @@ function applyIntake(ans) {
   const w = app.wizard;
   if (ans.profile) { w.profile = ans.profile; store.set("profile", ans.profile); }
   if (ans.flexibility) w.flexibility = ans.flexibility;
+  // Measured flexibility tests (values only), sent with the job; the server recomputes the category
+  const ft = ans.flexibility_test;
+  w.flexibilityTest = ft?.tests ? { self_report: ft.self_report || "average", tests: ft.tests } : null;
   w.effort = ans.effort && app.config.efforts?.[ans.effort] ? ans.effort : "steady";
   w.pains = new Set(ans.pains || []);
   if ("height" in ans) store.set("height", ans.height ? String(ans.height) : "");
@@ -328,6 +332,7 @@ async function submitFit(e) {
   else form.append("sample_id", w.sample);
   form.append("profile", w.profile);
   form.append("flexibility", w.flexibility);
+  if (w.flexibilityTest) form.append("flexibility_test", JSON.stringify(w.flexibilityTest));
   form.append("pains", [...w.pains].join(","));
   form.append("crank_mm", store.get("crank", "172.5"));
   form.append("backend", store.get("engine", "auto"));
@@ -401,6 +406,7 @@ function initWizard() {
     store.set("saddle_height", "");
     store.set("bike_extra", "{}");
     app.wizard.flexibility = "average";
+    app.wizard.flexibilityTest = null;
     app.wizard.effort = "steady";
   });
   const input = $("#in-file");
@@ -629,6 +635,7 @@ function renderSide(d) {
   if (d.range_notes?.length) {
     $("#plan").append(h("p", { class: "t-caption", style: "margin-top: var(--s-3)" }, `Targets personalised: ${d.range_notes.join(" ")}`));
   }
+  $("#plan").append(flexLine(d, { editable: d.id !== "demo", onOpen: () => openFitFlex(d) }));
   setupSimulator(d);
   renderBikeCard($("#bike-card"), d, { onSave: saveMeasurements, editable: d.id !== "demo" });
 
@@ -1096,6 +1103,33 @@ async function saveMeasurements(values) {
     toast("Measurements saved. Your plan is updated.", { tone: "success" });
   } catch (err) {
     toast(`Couldn't save the measurements: ${err.message}`, { tone: "error" });
+  }
+}
+
+/** Flexibility photo tests from the fit report: measured values re-score the fit (flextest.js). */
+function openFitFlex(d) {
+  const rec = d.rider?.flexibility_test;
+  const self = rec?.self_report || d.rider?.flexibility || "average";
+  openFlexTest({
+    config: app.config, height: d.rider?.height_cm || null, selfReport: self, initial: rec?.tests || null,
+    onApply: (payload) => saveFlex(d, self, payload),
+    onClear: rec?.tests ? () => saveFlex(d, self, null) : null,
+  });
+}
+
+async function saveFlex(d, self, payload) {
+  try {
+    const next = await api(`/api/sessions/${d.id}/rescore`, {
+      method: "POST",
+      body: JSON.stringify({ profile: d.profile, flexibility: payload?.self_report || self, pains: d.rider?.pains || [], flexibility_test: payload }),
+    });
+    if (app.fit?.id !== d.id) return;
+    app.fit = { ...app.fit, ...next };
+    renderSide(app.fit);
+    renderChart();
+    toast(`Flexibility: ${flexText(next.rider?.flexibility, next.rider?.flexibility_test)}. Targets updated.`, { tone: "success" });
+  } catch (err) {
+    toast(`Couldn't update flexibility: ${err.message}`, { tone: "error" });
   }
 }
 

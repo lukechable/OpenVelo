@@ -28,7 +28,7 @@ OpenVelo is an independent open-source project and is not affiliated with MyVelo
 
 - **New in 3.0: back roundness and posture correctness.** OpenVelo traces your back from hips to shoulders in every frame and tells you whether you ride with a neutral or rounded back, stroke by stroke. A posture checklist combines back shape with torso, shoulder, elbow and pelvis stability, so you can ride longer and more comfortably. See [Back & posture](#back--posture).
 
-- **Chat-style onboarding.** A fit assistant asks a few quick questions (riding style, height, flexibility, discomfort, cranks, how hard you'll pedal while filming), then three optional ones you can skip: your inseam, your current saddle height, and other bike measurements (saddle setback, bar drop, stem, reach). Answer in your own words ("5'10\"", "Ironman training", "my knees ache at the front") or tap a suggestion; it all runs offline, with no AI service. Then a camera-setup guide, and either an upload or an in-browser recording with a **live framing check** that confirms you're side-on, in frame and pedalling.
+- **Chat-style onboarding.** A fit assistant asks a few quick questions (riding style, height, flexibility, discomfort, cranks, how hard you'll pedal while filming), then three optional ones you can skip: your inseam, your current saddle height, and other bike measurements (saddle setback, bar drop, stem, reach). Answer in your own words ("5'10\"", "Ironman training", "my knees ache at the front") or tap a suggestion; it all runs offline, with no AI service. For flexibility you can also **check it with two photo tests** instead of guessing (see [Measured flexibility](#measured-flexibility)). Then a camera-setup guide, and either an upload or an in-browser recording with a **live framing check** that confirms you're side-on, in frame and pedalling.
 - **Measured angles with confidence.** Knee extension and bend, hip, torso, shoulder and elbow, each reported with a 95% range. That ± is precision; a note on the report says how far 2D video typically sits from 3D motion capture (about ±3–5°), so you compare fits filmed the same way instead of chasing single degrees.
 - **Effort-aware knee targets.** Tell the assistant (or the fit report) whether you filmed at an easy, steady or hard effort. Knees straighten more under load, so a hard effort raises the knee-extension target by 3°. The knee angle at the bottom of the stroke is shown against published bands for context. See [Effort, accuracy and left/right](#effort-accuracy-and-leftright).
 - **A ranked adjustment plan.** Saddle height is given in millimetres when your height is known. A **saddle-height simulator** lets you preview the effect of each change.
@@ -204,7 +204,7 @@ With a scale available:
 
 Each discipline has published dynamic-fit ranges (table below). These shift with the rider:
 
-- **Limited flexibility:** hip and torso targets +5°. **Flexible:** −3°.
+- **Limited flexibility:** hip and torso targets +5°. **Flexible:** −3°. The category comes from the [measured tests](#measured-flexibility) when you take them, otherwise from your answer in the chat.
 - **Lower-back pain:** hip and torso +3°.
 - **Front-of-knee pain:** favour the upper end of knee extension.
 - **Back-of-knee pain:** cap over-extension (−3° at the top of the range).
@@ -377,6 +377,39 @@ Swart & Holliday ([2019](https://pubmed.ncbi.nlm.nih.gov/31834181/)) report 33�
 
 **Left vs right.** A side view measures the leg nearer the camera (`extra.side`). Open **Compare** on a side-view video fit and pick a fit of the other side: a **Left vs right** table lists knee extension, knee bend, closed hip, ankle range, knee at the bottom and the ankle/heel values with L, R and L − R (`GET /api/compare?a=…&b=…`, [`src/asymmetry.py`](src/asymmetry.py)). A row is marked **Different** when |L − R| is over 3° and over the two fits' 95% half-widths added together. That is a heuristic: there is no published norm for left/right joint angles, and force asymmetry of 11–21% between legs is common ([Bini & Hume 2015](https://pubmed.ncbi.nlm.nih.gov/26470634/)). A knee-extension difference that persists across clips can point to a leg-length difference or cleat setup; have a fitter confirm it before shimming (a fitter may shim about half of a confirmed difference).
 
+## Measured flexibility
+
+Self-reported flexibility ("can you touch your toes?") is a guess. Holliday & Swart ([2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC9219349), *Sports Med Health Sci* 3(2):93–100, 50 male road cyclists) found that hamstring length, measured with a knee extension angle test, predicted saddle height (p < 0.01) and handlebar drop (p = 0.01), and lumbar flexion, measured with the modified Schober test, also predicted saddle height (p = 0.04). So OpenVelo can measure flexibility instead: tap **Check my flexibility** on the chat's flexibility question, or on the fit report (under the plan). Each photo test takes one side-on photo, which a helper takes with you whole in frame.
+
+| Test | Protocol | Reported as | Limited | Average | Flexible |
+| --- | --- | --- | --- | --- | --- |
+| **Active knee extension** (hamstrings) | Lie on your back, other leg flat. Hold one thigh vertical (hip at 90°) with both hands and straighten that knee as far as you can (Gajdosik & Lusin, *Phys Ther* 1983;63(7):1085–90) | Knee extension deficit: 180° − hip–knee–ankle angle | over 20° | 11–20° | 10° or less |
+| **Toe touch** (hamstrings + lower back) | Stand side-on, feet together, knees straight; bend forward, arms and fingers hanging straight down | Fingertip-to-floor distance (+ = above the floor) | over +5 cm | +5 to −10 cm | −10 cm or further (palms flat) |
+| **Modified Schober** (lumbar flexion, typed in) | A helper marks 5 cm below and 10 cm above the lumbosacral junction (Macrae & Wright, *Ann Rheum Dis* 1969;28(6):584–9), you bend forward, they re-measure | Increase between the marks (cm) | under 5 cm moves the result one step toward limited | 5 cm or more: no change | never raises it |
+
+**Where the thresholds come from.**
+- **Knee extension, 20°:** the conventional cut-off for tight hamstrings on the active test. Published cut-offs range from 15° to 60°. Yıldırım et al. ([*Balkan Med J* 2018;35(5):388–93](https://pmc.ncbi.nlm.nih.gov/articles/PMC6158462/)) measured 33.0° for men and 23.4° for women in healthy young adults, so 20° is on the strict side.
+- **Knee extension, 10°:** Holliday & Swart's benchmark for good flexibility ("within 10° of full extension"). Their test was passive and reported 90° as a straight leg (their cyclists averaged 47 ± 16°, i.e. about 43° short of straight), so applying it to an active test is **derived**.
+- **Toe touch:** no published cut-offs. The bands mirror the chat's wording (can't reach the toes / fingertips reach the toes / palms on the floor) and Holliday & Swart's cyclists (−0.2 ± 9.6 cm, measured on a 20 cm box). **Heuristic.**
+- **Modified Schober, 5 cm:** the long-standing convention for normal lumbar flexion. Taheri et al. ([*Sci Rep* 2024](https://doi.org/10.1038/s41598-024-54787-2)) found the 5 cm cut-off gives many false "restricted" results against device measurements (they tested the original 10 cm Schober). So here it can only nudge the result toward limited. Holliday & Swart's cyclists all gained 5–10 cm (mean 6.9).
+
+**Precedence.** A valid knee extension test decides the category. Without one, a valid toe touch decides. Without either, your self-report does. A Schober increase under 5 cm then moves the result one step toward limited. Measured beats self-report. On the fit report, **Use my self-report instead** drops the measurement, and answering the chat question by hand replaces an earlier measurement. The fit stores values only, never the photos, in `rider.flexibility_test` (`source`, `category`, `self_report`, `basis`, `tests`, `summary`). The report and PDF read e.g. "Flexibility: Limited (measured: knee extension deficit 32°)", and the PDF lists each test against its threshold.
+
+**How it's measured.** `POST /api/flexibility` (form fields `file`, `test` = `kea` or `toe_touch`, optional `height_cm`) runs single-image pose ([`src/flexibility.py`](src/flexibility.py), same pose engines and upload limits as fits). It stores nothing and returns the values, a category, warnings and an annotated JPEG (data URL). The category is `null` when the photo isn't a valid test.
+- **Knee extension:** the measured leg is the raised one (highest knee and ankle), whichever way you lie. Hip flexion is 180° − the shoulder–hip–knee angle. Results are graded only when the hip is within 15° of 90°, the trunk lies within 30° of horizontal and the other thigh is flat. A thigh short of vertical slackens the hamstrings and flatters the result.
+- **Toe touch:** the fingertips are estimated from the lower wrist plus an average hand length (10.8% of height). The floor is the lowest heel or toe point. Centimetres come from the shank (knee to ankle = 24.6% of height; Drillis & Contini, via Winter). Without your height it assumes 175 cm. The distance is also returned as a share of height (`ftf_pct_height`), which doesn't depend on the height you enter. Results are graded only with straight knees (knee angle ≥ 165°) and a real forward bend.
+- **Warnings** flag a camera that isn't side-on (both shoulders visible), poorly seen joints, missing feet and an unknown height. A photo with nobody in it, or without the needed joints, returns a clear 422.
+
+`create_job` takes the same values as the form field `flexibility_test` (JSON: `{"self_report": …, "tests": {"kea": {…}, "toe_touch": {…}, "schober_cm": …}}`), and `rescore` takes it as a body field (leave it out to keep the stored result, send `null` to drop it). The server re-validates the numbers and recomputes every category, so a client can't send its own.
+
+**Limitations.**
+- A 2D photo of a 3D test: if the camera isn't square to your side and level with your hip, the knee and hip angles are foreshortened.
+- Pose tracking adds a few degrees of error. The active knee extension test itself has a minimal detectable change of about 12° between sessions ([Olivencia et al. 2020](https://pubmed.ncbi.nlm.nih.gov/33110697/)), so treat results near a threshold as borderline.
+- Pose models are trained mostly on upright people, so expect more misses lying down. The supine detection and all thresholds have been checked on synthetic keypoints, not on real photos of the tests.
+- The fingertip position is estimated, not tracked.
+- Holliday & Swart studied 50 male road cyclists, with modest explained variance (adjusted R² 0.46 for saddle height, 0.25 for bar drop). OpenVelo uses the category only for the existing ±5°/−3° hip and torso shifts, not their regression coefficients.
+- The tests measure different things: the knee extension test correlates only weakly with fingertip-to-floor ([Hansberger et al. 2019](https://pubmed.ncbi.nlm.nih.gov/30997277/)).
+
 ## Back & posture
 
 ![Back & posture card](assets/screenshots/posture.png)
@@ -512,6 +545,7 @@ src/
   engine.py                 Video/photo analysis pipeline and scoring
   pose_backends.py          MediaPipe and RTMPose adapters
   fit_profiles.py           Target ranges, personalisation (flexibility, pain, effort), recommendations
+  flexibility.py            Measured flexibility tests: knee extension and toe touch from a photo, Schober, precedence
   asymmetry.py              Left vs right comparison of two side-view fits
   bike_fit.py               Inseam & bike measurements: saddle-height formulas, absolute targets, crank simulator
   report.py · coach.py      PDF report and plain-language coach notes
