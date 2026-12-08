@@ -310,6 +310,59 @@ Swart & Holliday ([2019](https://pubmed.ncbi.nlm.nih.gov/31834181/)) report 33�
 
 **Left vs right.** A side view measures the leg nearer the camera (`extra.side`). Open **Compare** on a side-view video fit and pick a fit of the other side: a **Left vs right** table lists knee extension, knee bend, closed hip, ankle range, knee at the bottom and the ankle/heel values with L, R and L − R (`GET /api/compare?a=…&b=…`, [`src/asymmetry.py`](src/asymmetry.py)). A row is marked **Different** when |L − R| is over 3° and over the two fits' 95% half-widths added together. That is a heuristic: there is no published norm for left/right joint angles, and force asymmetry of 11–21% between legs is common ([Bini & Hume 2015](https://pubmed.ncbi.nlm.nih.gov/26470634/)). A knee-extension difference that persists across clips can point to a leg-length difference or cleat setup; have a fitter confirm it before shimming (a fitter may shim about half of a confirmed difference).
 
+## Sticker calibration mode
+
+Professional fits put markers on bony landmarks. Markerless pose estimation is typically 3–9° off 3D marker capture across hip, knee and ankle ([Bini et al. 2023](https://link.springer.com/article/10.1007/s11332-023-01075-7)), so OpenVelo can measure the leg from stickers instead (implemented in [`src/markers.py`](src/markers.py)). It is optional and side-view only.
+
+**Protocol.** In the filming step, turn on **Use stickers for higher accuracy** and pick the sticker colour (form field `markers`: `off` (default), `green`, `orange`, `pink` or `auto`; anything else is a 400; front-view and photo fits ignore it; CLI `--markers green`). Use 15–25 mm round stickers in one fluorescent colour, matt, flat and facing the camera, on the side nearest the camera:
+
+| Sticker | Landmark | How to find it |
+| --- | --- | --- |
+| Hip (needed) | Greater trochanter | The bony bump on the outside of the hip; it rolls under your fingers when you turn the foot in and out |
+| Knee (needed) | Lateral femoral epicondyle | The bony point on the outside of the knee, just above the joint line |
+| Ankle (needed) | Lateral malleolus | The outer ankle bone |
+| Shoulder (optional) | Acromion | The bony tip of the shoulder |
+| Elbow (optional) | Lateral humeral epicondyle | The outer elbow bone |
+| Foot (optional) | 5th metatarsal head | The bump on the outside of the shoe at its widest point |
+
+Avoid the sticker colour on kit, shoes and bike, film in bright even light, and follow the usual filming guide.
+
+**Detection** (per analysed frame, on the same resized frame the pose model sees):
+
+1. HSV segmentation with a loose preset range per colour (OpenCV hue 33–88 green; 3–22 orange with saturation ≥ 150 and value ≥ 140, because orange overlaps skin; 140–179 and 0–2 pink, which wraps past red), then a 3×3 opening and closing.
+2. Connected components between about 0.2% and 8% of the frame's longer side across, kept when their second-moment ellipse is filled (0.6–1.4) and no more than about 3:1 (motion blur stretches a dot). A component that is too big or not round, typically a sticker touching fabric of a similar hue, is split once at its Otsu brightness threshold, since fluorescent stickers are brighter than dyed cloth.
+3. Sub-pixel centroid: saturation-weighted over the slightly grown blob, so anti-aliased edge pixels count by how much sticker they hold. On synthetic dots this is within 0.15 px.
+
+**Assignment and tracking** (after the pose pipeline, using its identity-corrected near-side tracks as priors):
+
+1. Blobs are size-gated against the thigh length (equivalent diameter 1.5–25% of it).
+2. *Pass 1* keeps only unambiguous matches to the pose priors (nearest blob within 0.35 thigh, runner-up at least twice as far, and not nearer another landmark). From these: each sticker's offset from its pose joint, stored in that segment's own frame (thigh, shank, foot, trunk or upper arm) so it rotates with the limb; the typical dot size; the sticker thigh and shank lengths; and, from the first confident frames, a refined colour model (hue window around the circular median, saturation and value floors). `auto` runs pass 1 for every preset and keeps the colour whose dots match hip, knee and ankle in the most frames, not the one with the most pixels, so a jersey or bike can't win.
+3. *Pass 2* tracks frame by frame. Each landmark has a constant-velocity prediction from its last two detections and a pose prediction (prior plus learned offset). Blobs are assigned by the Hungarian algorithm on the normalised distance to the nearer prediction (motion gate 0.2 thigh, widening after misses; pose gate 0.35 thigh; never more than 0.7 thigh from the body), with a "missing" option, so an extra blob or a missing dot leaves a gap instead of a swap. Blobs more than twice the landmark's usual area (two merged dots) are rejected.
+4. *Rigid-segment check*: the hip–knee and knee–ankle sticker distances are nearly constant (tolerance: the larger of 3 px, 8% and 3 robust SDs from pass 1). An assignment that breaks one is fixed by swapping a single landmark to another gated blob that fits, knee first; otherwise the knee is dropped when both distances break, else whichever end of the broken segment is further from its pose prediction.
+5. Hampel filter and gap filling up to 0.2 s, as for the pose tracks.
+
+**Angles and model.** Knee = ∠(hip, knee, ankle stickers); hip = ∠(shoulder sticker, or the pose shoulder, hip and knee stickers); ankle = ∠(knee, ankle, foot stickers) with a foot sticker; torso, shoulder and elbow when those stickers are present. Each runs through the same crank-angle Fourier model (§6) and stroke bootstrap (§7), using the pose pipeline's crank angle θ and stroke ids, so the two sets of numbers are directly comparable.
+
+**Policy** (heuristic thresholds). The stickers become the source of knee extension, knee bend and the closed hip angle (value and 95% range), and so of the statuses, score, plan and saddle advice, the stroke chart, the per-frame angles and key-frame labels, and the knee at the bottom, only when all of these hold:
+
+- the hip, knee and ankle stickers are found together in ≥ 80% of the frames with a rider;
+- at least 2 whole strokes are modelled and the sticker knee scatters ≤ ±4° around its model (R² ≥ 0.8);
+- the robust CV of the sticker thigh and shank lengths is ≤ 12% (larger means a sticker was confused with something);
+- sticker and markerless knee extension differ by ≤ 15°, well beyond the 3–9° markerless error.
+
+Otherwise the markerless values stay and the first failing reason is shown (colour not found, coverage, scatter, mismatch). Either way the result stores a `markers` block: mode and resolved colour, the refined colour model, coverage per landmark and for the leg, landmarks found, learned offsets (px), dot size, segment CV, rejected blobs, the per-metric sticker value, markerless value, **offset** (sticker − markerless, this rider's calibration for this camera set-up and pose engine) and 95% range, the model fit, and `used_as_primary` and `reason`. The track gains `markers` (normalised positions per frame) for the player's **Stickers** layer, and key-frame snapshots draw the detected stickers. The fit report has a **Marker calibration** card and the PDF a matching section. Ankle range from the foot sticker uses the 5th metatarsal, not the toe, so it is shown but not compared. The swapped metrics persist in `metrics`, so re-scoring (style, effort, measurements) keeps them; the saddle simulator and crank simulator keep the pose thigh and shank lengths.
+
+**Validation.** `tests/test_markers.py` renders synthetic side-view clips on the fly (`tests/marker_synth.py`) with dots at known offsets from the joints and a fake pose model with a deliberate 4–6 px joint bias. Sticker positions come out within 1.5 px (median under 0.6 px), the per-frame sticker knee angle within 0.5° median and 1° at the 95th percentile, and modelled knee extension and bend within 1° of the painted geometry, while the biased markerless knee is more than 2° off, which the offset reports. A same-colour distractor that the knee sticker passes within one dot diameter of, plus randomly missing knee dots and dots on the far leg, never swap identities; without the rigid-segment check the same test fails. A clip without stickers falls back with "No fluorescent green stickers were found", sparse stickers fall back on coverage, and `auto` picks pink over a red jersey. With `OPENVELO_SLOW_TESTS=1`, a real sample clip is run through MediaPipe, stickers are painted at its tracked joints, and the full engine is run again: sticker knee extension matches the painted geometry within 1°.
+
+**Limitations.**
+
+- **Skin motion.** Skin markers move over the bone, and the greater trochanter is among the worst: the sticker slides several centimetres as the hip flexes, so sticker hip angles stay a few degrees uncertain and the trochanter isn't the hip joint centre. The knee and ankle stickers are much better.
+- **Colour clashes.** Clothing, shoes, bike paint or lighting in the sticker colour can be mistaken for a sticker, or merge with one. The tracker and the segment check catch most of these; when they don't, coverage or scatter usually fails the policy. Pick a colour nothing else in the frame has.
+- **Still 2D.** Stickers remove the pose model's joint-finding error, not perspective. A camera that isn't square to the bike, or knee travel towards and away from the camera, still skews the angles; 2D marker video is typically about 2° from 3D capture at the knee ([Fonda et al. 2014](https://pubmed.ncbi.nlm.nih.gov/24499342/)).
+- **Small or blurred dots.** Below about 5 px across, or with heavy motion blur at the ankle, detection drops out; use 20–25 mm stickers and film closer or at a higher shutter speed.
+- **Offsets are personal.** The calibration offset depends on the rider, sticker placement, camera position and pose engine. It isn't applied to other fits.
+- The stickers aren't used as a millimetre scale.
+
 ## Back & posture
 
 ![Back & posture card](assets/screenshots/posture.png)
@@ -417,6 +470,7 @@ A hard effort while filming adds 3° to both ends of the knee-extension range.
 
 - These are **2D side-view estimates**, not a medical assessment. Comfort and pain-free riding come first. Accuracy against 3D motion capture is roughly ±3–5°.
 - The two pose engines place joints slightly differently (RTMPose's knee extension can read several degrees lower than MediaPipe's on the same clip). Compare fits made with the same engine; the compare view warns when they differ.
+- Sticker calibration mode measures the leg from skin stickers: better than markerless pose, but the hip sticker slides with the skin and it is still 2D (see [Sticker calibration mode](#sticker-calibration-mode)).
 - Millimetre values are estimates that depend on the height or inseam you enter. The crank simulator is a 2D geometric model and ignores how you'd adapt your pedalling.
 
 ## Command line
@@ -425,6 +479,7 @@ A hard effort while filming adds 3° to both ends of the knee-extension range.
 python src/analyze_video.py -i assets/examples/videos/tes2.mp4 -p tri_tt --rider_height 170 -op output/fit.pdf
 python src/analyze_video.py -i assets/examples/videos/tes2.mp4 -p tri_tt --inseam 80 --saddle_height 700 -op output/fit.pdf
 python src/analyze_video.py -i assets/examples/videos/tes2.mp4 -p tri_tt --effort hard -op output/fit-hard.pdf
+python src/analyze_video.py -i my_ride_with_stickers.mp4 -p road_endurance --markers green -op output/fit-stickers.pdf
 python src/analyze_video.py -i assets/examples/videos/tes1.mp4 -p tri_tt -op output/tes1.pdf -ov output/tes1.mp4
 python src/analyze_image.py -i assets/examples/images/1.jpg -p road_endurance -op output/photo.pdf
 python scripts/build_demo.py      # rebuild the bundled sample report
@@ -440,6 +495,7 @@ src/
   frontal.py                Front/rear-view analysis: knee paths, symmetry, pelvis, sway
   posture.py                Back contour from the silhouette, roundness, posture checks
   extended.py               More measurements: ankle, heel drop, neck, wrist, smoothness, drift
+  markers.py                Sticker calibration mode: colour dots on bony landmarks, tracking, marker angles
   video_export.py           Side-by-side analysis video (ride + live posture panel)
   engine.py                 Video/photo analysis pipeline and scoring
   pose_backends.py          MediaPipe and RTMPose adapters

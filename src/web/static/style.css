@@ -1152,3 +1152,35 @@ dialog::backdrop { background: var(--color-backdrop); backdrop-filter: blur(4px)
 .bike-fields { display: grid; gap: var(--s-3); grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-top: var(--s-2); }
 .bike-fields .field + .field { margin-top: 0; }
 .bike-sources { font-size: 0.75rem; color: var(--color-text-muted); padding-inline-start: var(--s-4); display: grid; gap: 4px; margin-top: var(--s-2); }
+/* Sticker calibration mode (src/markers.py) */
+.marker-choice { margin-top: var(--s-3); display: grid; gap: var(--s-2); }
+.marker-choice[hidden] { display: none; }
+.marker-toggle { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s-3); align-items: start; cursor: pointer; position: relative; }
+.marker-toggle input { position: absolute; opacity: 0; width: 40px; height: 24px; margin: 0; cursor: pointer; }
+.marker-switch { width: 40px; height: 24px; border-radius: 12px; background: var(--color-surface-inset); border: 1px solid var(--color-border-input); position: relative; transition: background-color var(--dur-fast) ease-out; margin-top: 2px; }
+.marker-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--color-text-muted); transition: translate var(--dur-fast) ease-out, background-color var(--dur-fast) ease-out; }
+.marker-toggle input:checked + .marker-switch { background: var(--color-accent); border-color: transparent; }
+.marker-toggle input:checked + .marker-switch::after { translate: 16px 0; background: var(--color-on-accent); }
+.marker-toggle input:focus-visible + .marker-switch { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.marker-toggle-text { display: grid; gap: 2px; min-width: 0; }
+.marker-toggle-text > span { font-size: 0.8125rem; color: var(--color-text-secondary); text-wrap: pretty; }
+.marker-grid { display: grid; gap: var(--s-4); align-items: start; }
+@media (min-width: 820px) { .marker-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); } }
+.marker-figure { --marker-colour: #39ff6a; padding: var(--s-3); }
+.marker-figure .marker-dots { fill: var(--marker-colour); }
+.marker-figure .marker-dots-optional { fill: none; stroke: var(--marker-colour); }
+.marker-steps { display: grid; gap: var(--s-4); min-width: 0; }
+.marker-colour { display: grid; gap: var(--s-2); min-width: 0; }
+.marker-colour .segmented { max-width: 420px; }
+.marker-colour .segmented span { display: inline-flex; align-items: center; justify-content: center; }
+.swatch { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--sw); margin-inline-end: 6px; box-shadow: 0 0 0 1px var(--color-border-strong); }
+.marker-card .marker-body { display: grid; gap: var(--s-3); min-width: 0; }
+.marker-status { display: flex; gap: var(--s-2); align-items: flex-start; font-size: 0.875rem; text-wrap: pretty; }
+.marker-status .icon { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+.marker-status.ok .icon { color: var(--color-ok); }
+.marker-status.warn .icon { color: var(--color-watch); }
+.marker-kv { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+.marker-table td, .marker-table th { white-space: nowrap; }
+.marker-table td:not(:first-child), .marker-table th:not(:first-child) { text-align: end; }
+.marker-table tr.muted td { color: var(--color-text-muted); }
+.marker-badge { height: 20px; font-size: 0.6875rem; margin-inline-start: 4px; }

@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 from src import asymmetry, bike_fit, coach, engine, fit_profiles as fp, frontal, pose_backends as pb, report  # noqa: E402
+from src import markers as mk  # noqa: E402
 from src import video_export  # noqa: E402
 
 VERSION = "3.0.0"
@@ -275,6 +276,15 @@ def _check_effort(effort):
     return key
 
 
+def _check_markers(markers):
+    """Sticker calibration mode ('off' | 'green' | 'orange' | 'pink' | 'auto'); empty means off, else a 400."""
+    key = mk.check_mode(markers)
+    if key is None:
+        raise HTTPException(400, f"Unknown sticker colour '{str(markers)[:20]}'. Choose off, green, orange, pink "
+                                 "or auto.")
+    return key
+
+
 def _check_measurements(**vals):
     """Validate optional rider/bike measurements (inseam, saddle height, ...); 400 on a bad value."""
     err = bike_fit.validate(**vals)
@@ -340,8 +350,8 @@ def _run_job(jid, sid, media_path, media_type, params, source, title, rider):
                 _set_job(jid, progress=round(frac, 3), message=msg, stage=stage)
 
             if media_type == 'video' and params.pop('view', 'side') == 'front':
-                # Bike measurements and effort only feed the side-view knee/saddle/crank checks
-                params = {k: v for k, v in params.items() if k not in ('inseam_cm', 'bike', 'effort')}
+                # Bike measurements, effort and stickers only feed the side-view knee/saddle/crank checks
+                params = {k: v for k, v in params.items() if k not in ('inseam_cm', 'bike', 'effort', 'markers')}
                 res = frontal.analyze_front_video(media_path, progress_cb=cb, **params)
             elif media_type == 'video':
                 res = engine.analyze_video(media_path, progress_cb=cb, **params)
@@ -393,6 +403,7 @@ def get_config():
         'efforts': fp.EFFORTS,
         'default_effort': fp.DEFAULT_EFFORT,
         'accuracy_deg': list(fp.ACCURACY_DEG),
+        'marker_colours': {k: {'label': c['label'], 'hex': c['hex']} for k, c in mk.COLOURS.items()},
         'backends': pb.BACKENDS,
         'available_backends': pb.available(),
         'samples': samples,
@@ -435,10 +446,12 @@ def create_job(
     stem_mm: Optional[float] = Form(None),
     reach_mm: Optional[float] = Form(None),
     effort: Optional[str] = Form(fp.DEFAULT_EFFORT),
+    markers: Optional[str] = Form(mk.DEFAULT_MODE),
 ):
     _check_inputs(profile, backend, crank_mm, rider_height)
     view = _check_view(view)
     effort = _check_effort(effort)
+    markers = _check_markers(markers)
     bike = dict(saddle_height_mm=saddle_height_mm, saddle_setback_mm=saddle_setback_mm, bar_drop_mm=bar_drop_mm,
                 stem_mm=stem_mm, reach_mm=reach_mm)
     _check_measurements(inseam_cm=inseam, **bike)
@@ -487,7 +500,7 @@ def create_job(
 
     params = dict(profile_key=profile, backend=backend, crank_mm=crank_mm, rider_height_cm=rider_height,
                   flexibility=flexibility, pains=pain_list, view=view, inseam_cm=inseam,
-                  bike=bike_fit.bike_dict(**bike), effort=effort)
+                  bike=bike_fit.bike_dict(**bike), effort=effort, markers=markers)
     rider = {'name': (rider_name or '').strip()[:60], 'height_cm': rider_height, 'crank_mm': crank_mm,
              'inseam_cm': inseam}
     if view == 'side':
@@ -690,10 +703,12 @@ def analyze_media(
     stem_mm: Optional[float] = Form(None),
     reach_mm: Optional[float] = Form(None),
     effort: Optional[str] = Form(fp.DEFAULT_EFFORT),
+    markers: Optional[str] = Form(mk.DEFAULT_MODE),
 ):
     _check_inputs(profile, backend, crank_mm, rider_height)
     view = _check_view(view)
     effort = _check_effort(effort)
+    markers = _check_markers(markers)
     bike = dict(saddle_height_mm=saddle_height_mm, saddle_setback_mm=saddle_setback_mm, bar_drop_mm=bar_drop_mm,
                 stem_mm=stem_mm, reach_mm=reach_mm)
     _check_measurements(inseam_cm=inseam, **bike)
@@ -723,7 +738,7 @@ def analyze_media(
             else:
                 res = engine.analyze_video(path, profile_key=profile, backend=backend, crank_mm=crank_mm,
                                            rider_height_cm=rider_height, inseam_cm=inseam, bike=bike,
-                                           effort=effort)
+                                           effort=effort, markers=markers)
         res['snapshots'] = {k: {'title': s['title']} for k, s in (res.get('snapshots') or {}).items()}
         return _json_safe(res)
     except engine.AnalysisError as e:

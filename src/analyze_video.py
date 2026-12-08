@@ -31,6 +31,8 @@ def main():
                         help="Current saddle height in mm (centre of BB to top of saddle) for an absolute target")
     parser.add_argument("--effort", type=str, default=fp.DEFAULT_EFFORT, choices=list(fp.EFFORTS),
                         help="Effort while filming: easy, steady (tempo) or hard; hard raises the knee target 3 deg")
+    parser.add_argument("--markers", type=str, default="off", choices=["off", "green", "orange", "pink", "auto"],
+                        help="Sticker calibration mode: colour of the dots on hip, knee and ankle (see README)")
     parser.add_argument("--video_out", "-ov", type=str,
                         help="Also write a side-by-side analysis video (ride + back & posture panel)")
     args = parser.parse_args()
@@ -57,6 +59,7 @@ def main():
             inseam_cm=args.inseam,
             bike={'saddle_height_mm': args.saddle_height} if args.saddle_height else None,
             effort=args.effort,
+            markers=args.markers,
         )
     except engine.AnalysisError as e:
         print(f"\n❌ Analysis error: {e}")
@@ -73,8 +76,18 @@ def main():
         ci_txt = f" ±{(ci[1] - ci[0]) / 2:.1f}" if ci else ""
         print(f"   {m['label']:<34} {v:5.1f}°{ci_txt:<6} (Target: {lo:g}–{hi:g}°) [{st}]")
 
+    mk_res = result.get('markers')
+    if mk_res:
+        if mk_res.get('used_as_primary'):
+            print("   Knee and hip angles measured from your markers. Stickers vs markerless:")
+        else:
+            print(f"   Stickers not used: {mk_res.get('reason')}")
+        for r in (mk_res.get('metrics') or {}).values():
+            off = f"{r['offset']:+.1f}°" if r.get('offset') is not None and r.get('comparable', True) else "–"
+            print(f"     {r['label']:<32} {r['marker'] or 0:5.1f}° vs {r['markerless'] or 0:5.1f}°  offset {off}")
+
     if result['biomech'].get('cadence_rpm'):
-        print(f"   Cadence:                       {result['biomech']['cadence_rpm']:5.1f} rpm")
+        print(f"   Cadence:                      {result['biomech']['cadence_rpm']:5.1f} rpm")
     if result['biomech'].get('kops_mm') is not None:
         print(f"   Knee vs pedal spindle at 3 o'clock: {result['biomech']['kops_mm']:+5.1f} mm "
               "(reference only, not graded)")

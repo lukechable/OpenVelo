@@ -206,7 +206,8 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
         pdf.set_y(y + row_h + 4)
 
     # Metrics table
-    pdf.section('Measured angles')
+    primary = (result.get('markers') or {}).get('used_as_primary')
+    pdf.section('Measured angles (knee and hip from your markers)' if primary else 'Measured angles')
     widths = [64, 38, 40, 30]
     ranges = result.get('ranges') or prof['ranges']
     detail = result.get('metric_detail') or {}
@@ -240,6 +241,7 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
         pdf.multi_cell(0, 4.5, _latin(n), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_text_color(0, 0, 0)
 
+    _markers_section(pdf, result)
     _bike_section(pdf, result.get('bike_fit'))
 
     # Back & posture
@@ -319,6 +321,63 @@ def _finish(pdf, output_path):
         with open(output_path, 'wb') as fh:
             fh.write(data)
     return data
+
+
+def _markers_section(pdf, result):
+    """'Marker calibration' (src/markers.py): sticker vs markerless angles. Absent for fits without stickers."""
+    m = result.get('markers') or {}
+    if result.get('mode') != 'video' or not m.get('mode') or m.get('mode') == 'off':
+        return
+    pdf.section('Marker calibration')
+    primary = m.get('used_as_primary')
+    pdf.set_font('Helvetica', 'B', 10)
+    pdf.set_text_color(*(STATUS_RGB['ok'] if primary else STATUS_RGB['watch']))
+    pdf.multi_cell(0, 5.5, _latin(
+        'Measured from your markers: knee extension, knee bend and the closed hip angle above come from the stickers.'
+        if primary else f"Stickers not used: {m.get('reason') or 'not found.'} The markerless angles are used."),
+        new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
+    cov = m.get('coverage') or {}
+    found = m.get('found') or []
+    parts = [f"{lm.capitalize()} {cov[lm] * 100:.0f}%" for lm in ('hip', 'knee', 'ankle', 'shoulder', 'elbow', 'foot')
+             if (lm in found or lm in ('hip', 'knee', 'ankle')) and _num(cov.get(lm))]
+    pdf.set_font('Helvetica', '', 9)
+    pdf.set_text_color(90, 90, 90)
+    head = f"{m['colour_label']} stickers" if m.get('colour_label') else 'Stickers'
+    pdf.multi_cell(0, 5, _latin(f"{head}. Found in: {', '.join(parts) or '-'} of frames"
+                                + (f" (all three leg stickers together {m['leg_coverage'] * 100:.0f}%)."
+                                   if _num(m.get('leg_coverage')) else '.')),
+                   new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
+    rows = list((m.get('metrics') or {}).values())
+    if rows:
+        widths = [70, 38, 38, 34]
+        pdf.ln(1)
+        pdf.set_font('Helvetica', 'B', 9)
+        pdf.set_fill_color(246, 246, 222)
+        for w, hd in zip(widths, ['Angle', 'Stickers', 'Markerless', 'Offset']):
+            pdf.cell(w, 7, hd, border=1, align='C', fill=True)
+        pdf.ln()
+        pdf.set_font('Helvetica', '', 9)
+        for r in rows:
+            comp = r.get('comparable', True)
+            pdf.cell(widths[0], 6.5, _latin(r.get('label', '') + ('' if comp else ' *')), border=1)
+            pdf.cell(widths[1], 6.5, f"{r['marker']:.1f} deg" if _num(r.get('marker')) else '-', border=1, align='C')
+            pdf.cell(widths[2], 6.5, f"{r['markerless']:.1f} deg" if _num(r.get('markerless')) else '-', border=1,
+                     align='C')
+            pdf.cell(widths[3], 6.5, f"{r['offset']:+.1f} deg" if comp and _num(r.get('offset')) else '-', border=1,
+                     align='C')
+            pdf.ln()
+    pdf.set_font('Helvetica', 'I', 8)
+    pdf.set_text_color(110, 110, 110)
+    pdf.multi_cell(0, 4.2, _latin(
+        "Offset = stickers - markerless: this rider's calibration for this camera position and pose engine. "
+        "Stickers are used when the hip, knee and ankle stickers are all found in at least 80% of frames and their "
+        "pedal-stroke model is sound. Limits: the greater-trochanter sticker slides with the skin, colours that "
+        "match clothing or the bike confuse detection, and 2D video still differs from 3D capture by about 2 deg at "
+        "the knee (Fonda 2014)." + (" * Ankle range uses the 5th-metatarsal sticker, not the toe." if any(
+            not r.get('comparable', True) for r in rows) else '')), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
 
 
 KOPS_LABEL = "Knee vs pedal spindle, 3 o'clock"
