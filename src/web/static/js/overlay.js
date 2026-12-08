@@ -49,9 +49,19 @@ export function poseAt(track, time) {
     if (d > 180) d -= 360;
     theta = (theta + d * f + 360) % 360;
   }
+  // Sticker positions (sticker mode), interpolated like the joints
+  let markers = null;
+  if (track.markers) {
+    markers = {};
+    for (const [name, arr] of Object.entries(track.markers)) {
+      const p = arr[i], q = arr[j];
+      if (p && q) markers[name] = [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
+      else if (p || q) markers[name] = p || q;
+    }
+  }
   // Back contour isn't interpolated: it's a silhouette edge, so use the nearest frame
   const k = f < 0.5 ? i : j;
-  return { index: i, joints, angles, theta, back: track.back?.[k], backIndex: track.back_index?.[k] };
+  return { index: i, joints, angles, theta, markers, back: track.back?.[k], backIndex: track.back_index?.[k] };
 }
 
 /** Size a canvas to its CSS box at device pixel ratio; returns the 2D context. */
@@ -102,7 +112,7 @@ function angleLabel(ctx, cx, y, text, col) {
  * Draw one pose. `rect` maps normalised coords to canvas pixels.
  * layers: { skeleton, angles, crank }. `crank` is {cx, cy, r} normalised (r by width).
  */
-export function drawPose(ctx, pose, rect, { layers = {}, crank = null, trail = null, backStatus = null } = {}) {
+export function drawPose(ctx, pose, rect, { layers = {}, crank = null, trail = null, backStatus = null, markerColour = null } = {}) {
   const col = palette();
   const P = (p) => [rect.x + p[0] * rect.w, rect.y + p[1] * rect.h];
   const J = pose.joints;
@@ -202,6 +212,8 @@ export function drawPose(ctx, pose, rect, { layers = {}, crank = null, trail = n
     }
   }
 
+  if (layers.markers !== false && pose.markers) drawMarkers(ctx, pose.markers, P, scale, markerColour || "#39ff6a", col);
+
   if (layers.angles !== false) {
     for (const { joint, a, b, key } of ARCS) {
       if (!J[joint] || !J[a] || !J[b] || pose.angles?.[key] == null) continue;
@@ -224,6 +236,43 @@ export function drawPose(ctx, pose, rect, { layers = {}, crank = null, trail = n
       angleLabel(ctx, lx, ly, `${Math.round(pose.angles[key])}°`, col);
     }
   }
+}
+
+/** Detected stickers: ring in the sticker colour with a crosshair, joined hip–knee–ankle. */
+function drawMarkers(ctx, M, P, scale, colour, col) {
+  const chain = ["shoulder", "hip", "knee", "ankle", "foot"].filter((k) => M[k]);
+  ctx.save();
+  ctx.lineCap = "round";
+  for (const pass of [0, 1]) {
+    ctx.strokeStyle = pass ? colour : col.shadow;
+    ctx.lineWidth = (pass ? 1.5 : 3.5) * scale;
+    ctx.setLineDash(pass ? [5 * scale, 4 * scale] : []);
+    ctx.beginPath();
+    chain.forEach((k, n) => { const [x, y] = P(M[k]); n ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  const r = 8 * scale;
+  for (const p of Object.values(M)) {
+    const [x, y] = P(p);
+    ctx.strokeStyle = col.shadow;
+    ctx.lineWidth = 4.5 * scale;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = 2.5 * scale;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,0.95)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x - r / 2, y); ctx.lineTo(x + r / 2, y);
+    ctx.moveTo(x, y - r / 2); ctx.lineTo(x, y + r / 2);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- front view

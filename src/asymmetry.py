@@ -120,7 +120,12 @@ def compare(a, b):
         out['warnings'].append(f"These fits used different pose engines ({left.get('backend_name') or left['backend']} "
                                f"and {right.get('backend_name') or right['backend']}), which place joints "
                                "slightly differently.")
-    el = (left.get('rider') or {}).get('effort')
+    ml = bool((left.get('markers') or {}).get('used_as_primary'))
+    mr = bool((right.get('markers') or {}).get('used_as_primary'))
+    if ml != mr:
+        out['warnings'].append(f"Only the {'left' if ml else 'right'} fit measured the knee and hip from stickers, so part "
+                               "of any difference is the sticker vs markerless offset. Compare fits made the same way.")
+    el =(left.get('rider') or {}).get('effort')
     er = (right.get('rider') or {}).get('effort')
     if el and er and el != er:
         out['warnings'].append("The two clips were filmed at different efforts, which changes knee extension.")

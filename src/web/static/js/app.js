@@ -14,6 +14,7 @@ import { cleatTile, cleatNotes, kopsValue } from "./cleat.js";
 import { isFront, renderChecks, renderFindings, renderSummary, frontReadouts, renderKneeTrace, compareRows } from "./front.js";
 import { renderBikeCard } from "./bikefit.js";
 import { openFlexTest, flexLine, flexText } from "./flextest.js";
+import { initMarkerChoice, renderMarkers, markerAccuracyNote, markerTag } from "./markers.js";
 
 const app = {
   config: null,
@@ -341,6 +342,7 @@ async function submitFit(e) {
   form.append("rider_name", store.get("name", ""));
   form.append("view", w.view === "front" ? "front" : "side");
   if (w.view !== "front") form.append("effort", w.effort || "steady"); // front-view fits ignore effort
+  if (w.view !== "front") form.append("markers", app.markerChoice?.value() || "off");
   const inseam = store.get("inseam", "");
   if (inseam) form.append("inseam", inseam);
   const saddle = store.get("saddle_height", "");
@@ -380,6 +382,7 @@ function setView(view) {
   w.view = view === "front" ? "front" : "side";
   $$('#view-choices input').forEach((r) => (r.checked = r.value === w.view));
   $("#front-guide").hidden = w.view !== "front";
+  app.markerChoice?.setView(w.view);
   $("#view-hint").textContent = w.view === "front"
     ? "Front view measures knee tracking, left/right symmetry, pelvic tilt and sway. Film it after your side-view fit."
     : "Side view measures saddle height, reach and back angles. Do it first. Film your other side too to check left/right symmetry in Compare.";
@@ -430,6 +433,7 @@ function initWizard() {
   $("#btn-use-sample").addEventListener("click", () => setFile(null, "videos/testvideo2.mp4"));
   $("#btn-live").addEventListener("click", () => openLive((file) => { setFile(file); toast("Recording ready. Check it, then analyse.", { tone: "success" }); }, { view: app.wizard.view }));
   $$('#view-choices input').forEach((r) => r.addEventListener("change", () => setView(r.value)));
+  app.markerChoice = initMarkerChoice();
   setView(app.wizard.view);
 }
 
@@ -586,6 +590,7 @@ function renderFrontSide(d) {
   $("#simulator").hidden = true;
   renderExtended($("#extended-card"), d); // hides the side-view-only card
   $("#bike-card").hidden = true; // saddle/crank checks are side-view only
+  renderMarkers($("#marker-card"), d); // hides it: stickers are side-view only
   renderChecks($("#metrics"), d);
   const fr = d.frontal || {};
   const kv = (label, value) => h("div", { class: "readout" }, h("div", { class: "readout-label" }, label), h("div", { class: "readout-value" }, value));
@@ -642,6 +647,7 @@ function renderSide(d) {
   // Metrics
   $("#metrics").replaceChildren(...Object.entries(app.config.metrics).map(([k, meta]) => metricRow(d, k, meta)).filter(Boolean));
   renderAccuracyNote(d);
+  renderMarkers($("#marker-card"), d);
 
   // Pedalling
   const b = d.biomech || {};
@@ -695,7 +701,7 @@ function renderAccuracyNote(d) {
   el.hidden = isFront(d);
   if (el.hidden) return;
   const [lo, hi] = d.accuracy_deg || app.config.accuracy_deg || [3, 5];
-  el.textContent = `${d.mode === "video" ? "± is precision: how consistent the angle is across your pedal strokes. " : ""}Accuracy against 3D motion capture is typically about ±${lo}–${hi}° for 2D video (Fonda 2014; Bini 2023), so compare your own fits filmed the same way rather than chasing single degrees.`;
+  el.textContent = `${d.mode === "video" ? "± is precision: how consistent the angle is across your pedal strokes. " : ""}Accuracy against 3D motion capture is typically about ±${lo}–${hi}° for 2D video (Fonda 2014; Bini 2023), so compare your own fits filmed the same way rather than chasing single degrees.${markerAccuracyNote(d)}`;
 }
 
 function renderCoach(coach) {
@@ -716,7 +722,7 @@ function metricRow(d, key, meta) {
   const half = ci ? (ci[1] - ci[0]) / 2 : null;
   return h("li", { class: "metric" },
     h("div", { class: "metric-top" },
-      h("span", { class: "metric-name" }, meta.short),
+      h("span", { class: "metric-name" }, meta.short, markerTag(det)),
       h("span", { class: "metric-value num" }, deg(v), half != null ? h("small", { "aria-label": `plus or minus ${half.toFixed(1)} degrees` }, `±${half.toFixed(1)}`) : "")),
     h("div", { class: "metric-sub" }, h("span", {}, `Target ${lo}–${hi}°`), statusBadge(d.statuses[key])),
     h("div", { class: "gauge", role: "img", "aria-label": `${meta.short} ${deg(v)}, target ${lo} to ${hi} degrees` },
@@ -808,7 +814,8 @@ function setupPlayer(d) {
   const frontLayers = ["skeleton", "paths", "pelvis"];
   $$("#layer-toggles button").forEach((b) => {
     layers[b.dataset.layer] = b.getAttribute("aria-pressed") === "true";
-    b.hidden = front ? !frontLayers.includes(b.dataset.layer) : ["paths", "pelvis"].includes(b.dataset.layer);
+    b.hidden = front ? !frontLayers.includes(b.dataset.layer)
+      : ["paths", "pelvis"].includes(b.dataset.layer) || (b.dataset.layer === "markers" && !track?.markers);
   });
   msg.hidden = true;
   $("#stage-notice").hidden = true;
@@ -902,7 +909,7 @@ function setupPlayer(d) {
       const rect = containRect(track.size[0], track.size[1], width, height);
       const pose = poseAt(track, t);
       const bs = backStatus(pose.backIndex, track.back_thresholds);
-      drawPose(ctx, pose, rect, { layers, crank: track.crank, backStatus: bs });
+      drawPose(ctx, pose, rect, { layers, crank: track.crank, backStatus: bs, markerColour: track.marker_colour });
       app.chart?.setCursor(pose.theta);
       app.posture?.(t);
       const chip = (k, v, cls = "") => h("span", { class: `hud-chip ${cls}` }, h("span", { class: "k" }, k), v);
@@ -1247,7 +1254,12 @@ async function openCompare() {
       ? h("p", { class: "field-error", style: "margin-bottom: var(--s-3)" }, icon("triangle-alert", "icon icon-sm"),
           `These fits used different pose engines (${other.backend_name} and ${d.backend_name}), which place joints slightly differently. Compare fits made with the same engine.`)
       : "";
-    $("#compare-table").replaceChildren(note, h("table", { class: "data-table compare-table" },
+    const mkThis = !!d.markers?.used_as_primary, mkOther = !!other.markers?.used_as_primary;
+    const mkNote = mkThis !== mkOther
+      ? h("p", { class: "field-error", style: "margin-bottom: var(--s-3)" }, icon("triangle-alert", "icon icon-sm"),
+          `Only ${mkThis ? "this" : "the earlier"} fit measured the knee and hip from stickers, so part of the change is the sticker vs markerless offset. Compare fits made the same way.`)
+      : "";
+    $("#compare-table").replaceChildren(note, mkNote, h("table", { class: "data-table compare-table" },
       h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Angle"), h("th", { scope: "col" }, "Earlier"), h("th", { scope: "col" }, "This fit"), h("th", { scope: "col" }, "Change"))),
       h("tbody", {}, h("tr", {}, h("th", { scope: "row" }, "Fit score"), h("td", {}, other.score ?? "–"), h("td", {}, d.score ?? "–"), h("td", {}, d.score != null && other.score != null ? `${d.score - other.score > 0 ? "+" : ""}${d.score - other.score}` : "–")), rows)));
     // Left vs right: one side-view video fit of each leg (the sample fit is a different rider)

@@ -20,6 +20,7 @@ from src import posture  # noqa: E402
 from src import extended  # noqa: E402
 from src import bike_fit  # noqa: E402
 from src import cleat  # noqa: E402
+from src import markers as mk  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
@@ -206,9 +207,11 @@ def set_measurements(res, inseam_cm=None, bike=None):
 
 def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
                   target_fps=30, max_seconds=45, max_width=1280, backend='auto', crank_mm=172.5, rider_height_cm=None,
-                  flexibility='average', pains=(), inseam_cm=None, bike=None, effort=None):
+                  flexibility='average', pains=(), inseam_cm=None, bike=None, effort=None, markers='off'):
     """
     Analyse a side-on cycling video.
+
+    markers: sticker calibration mode, 'off' | 'green' | 'orange' | 'pink' | 'auto' (src/markers.py).
 
     inseam_cm (optional) is the preferred millimetre scale; bike is an optional dict of measured
     bike dimensions (see src/bike_fit.py) used for absolute targets.
@@ -243,6 +246,7 @@ def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
     processed = detected = 0
     frame_size = None
     detector = None
+    marker_det = mk.make_detector(markers)  # None when sticker mode is off
     try:
         backend = resolve_backend(backend)
         report(0.02, f"Loading {pb.BACKENDS[backend]['name']}", 'detect')
@@ -276,6 +280,8 @@ def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
             frame = _resize(frame, max_width)
             frame_size = frame.shape[1], frame.shape[0]
             processed += 1
+            if marker_det is not None:
+                marker_det.observe(frame)  # guarded: never raises
             raw = detector.process(frame, ts_ms=int(t * 1000))
             prof = None
             if raw:
@@ -360,6 +366,15 @@ def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
     # Key frames (from the phase model when available)
     theta = kin_res.get('theta')
     ev = kin_res.get('events') or {}
+    # Sticker mode: marker tracks and angles; when primary, the knee/hip series and events follow them
+    mres = None
+    if marker_det is not None:
+        report(0.92, "Matching your stickers", 'model')
+        mres = mk.analyze(marker_det, kin_res, metrics)
+    m_ang, m_ev = mk.primary_overrides(mres)
+    if m_ang:
+        ang, ev = dict(ang, **m_ang), dict(ev, **m_ev)
+        knee = ang['knee']
     key_targets = []
     if theta is not None and ev:
         key_targets = [('bdc', ev['knee_ext_at'], "Leg extension (bottom of stroke)"),
@@ -376,7 +391,7 @@ def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
                        'tdc': (int(np.nanargmin(knee)), "Knee bend (top of stroke)")}
 
     report(0.94, "Rendering key frames", 'report')
-    snapshots = _grab_snapshots(path, src_indices, tracks, ang, snap_frames, max_width, back_profiles)
+    snapshots = _grab_snapshots(path, src_indices, tracks, ang, snap_frames, max_width, back_profiles, mres)
 
     # Compact per-frame track for the client-side overlay (normalised 0-1)
     fw, fh = frame_size
@@ -485,6 +500,7 @@ def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
     if post:
         res['snapshots']['posture'] = {'title': 'Back & posture analysis', 'angles': {},
                                        'jpg': _to_jpeg(posture_panel(res), width=1400, quality=88)}
+    mk.attach(res, mres, frame_size)
     set_measurements(res, inseam_cm, bike)
     score_result(res, profile_key, flexibility, pains, effort)
     report(1.0, "Done", 'report')
@@ -552,7 +568,7 @@ def _shoulder_overlap(raw_frames):
     return float(np.median(vals)) if vals else None
 
 
-def _grab_snapshots(path, src_indices, tracks, ang, key, max_width, back_profiles=None):
+def _grab_snapshots(path, src_indices, tracks, ang, key, max_width, back_profiles=None, mres=None):
     """Annotated JPEG key frames drawn from the smoothed, identity-corrected tracks."""
     cap = cv2.VideoCapture(path)
     out = {}
@@ -570,6 +586,7 @@ def _grab_snapshots(path, src_indices, tracks, ang, key, max_width, back_profile
             prof = back_profiles[n] if back_profiles else None
             back = (prof[0], posture.roundness_index(prof[1])) if prof is not None else None
             draw_overlay(img, lm, angles, back=back)
+            mk.draw(img, mres, n)
             out[name] = {'title': title, 'jpg': _to_jpeg(img, width=1100, quality=88), 'angles': angles}
     finally:
         cap.release()

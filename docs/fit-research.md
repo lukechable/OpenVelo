@@ -42,6 +42,7 @@ Background research for OpenVelo's roadmap (December 2026). Angles use OpenVelo'
   - 2D still detects small saddle-height changes ([García-López 2017](https://commons.nmu.edu/isbs/vol35/iss1/125)).
   - Static vs dynamic differ by less than 1.4° at 3 o'clock ([Bini & Hume 2016](https://openrepository.aut.ac.nz/items/9fba7a89-48d4-43cd-8515-9925d3aefd63)).
   - The ± ranges OpenVelo reports are precision. Accuracy against 3D is roughly ±3–5°. Done: a note on the Measurements card and in the PDF (`accuracy_deg` in each result); it never changes a status.
+  - Done: sticker calibration mode. Optional fluorescent stickers on the greater trochanter, lateral femoral epicondyle and lateral malleolus (plus optional acromion, lateral elbow, 5th metatarsal head). When the three leg stickers are found in at least 80% of frames and their model is sound, knee extension, knee bend and the closed hip come from the stickers; the sticker − markerless offset is reported per rider. It removes the pose model's joint-finding error, not 2D perspective, and the trochanter sticker has large skin-motion artefact.
 
 ## Implementation status (December 2026)
 
@@ -56,8 +57,9 @@ Implemented on `feat/deeper-fit`:
 - Left vs right comparison of two side-view fits.
 - Cleat fore-aft: a pedal-spindle search from the foot landmarks (informational; `biomech.cleat`).
 - Measured flexibility: active knee extension and toe-touch photo tests, typed-in modified Schober test, precedence over self-report (`src/flexibility.py`, `POST /api/flexibility`).
+- Sticker calibration mode: coloured dots on bony landmarks, detected, tracked and modelled through the pedal stroke; used for the knee and hip when coverage and fit allow, with the per-rider marker vs markerless offset (README "Sticker calibration mode").
 
 Still open:
 
-- Sticker calibration mode: a marker of known size for a millimetre scale without height or inseam.
+- A millimetre scale from stickers of known size (sticker mode currently uses stickers for angles only).
 - Pressure mapping, sit-bone width and arch/varus wedges stay out of scope (they need hardware).
