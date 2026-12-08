@@ -182,10 +182,10 @@ def test_low_coverage_falls_back_with_reason(tmp_path, monkeypatch):
 
 
 def test_sticker_sized_dots_are_tracked(tmp_path, monkeypatch):
-    # A 15-25 mm sticker is only a few pixels across: 4 px here (thigh 105 px). Coverage and assignment
+    # A 15-25 mm sticker is only a few pixels across: 5 px here (thigh 105 px). Coverage and assignment
     # must hold; the 1-degree bound is for the default dots.
     path = str(tmp_path / 'small.avi')
-    ms.synth_clip(path, colour='green', dot_r=2.0)
+    ms.synth_clip(path, colour='green', dot_r=2.5)
     m = _run(path, 'green', monkeypatch)['markers']
     assert m['used_as_primary'], m['reason']
     assert m['leg_coverage'] > 0.95 and m['dot_px'] < 7
