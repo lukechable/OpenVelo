@@ -276,7 +276,8 @@ def _finalize(sid, res, source, title, rider):
     res['rider'] = dict(res.get('rider') or {}, **rider)
     res.update({'id': sid, 'created': _now(), 'title': title, 'source': source, 'version': VERSION,
                 'media_url': f'/api/sessions/{sid}/media'})
-    res['coach'] = {'text': coach.coach_notes(res['recommendations'], res['profile_name'])}
+    res['coach'] = {'text': frontal.coach_notes(res) if res.get('mode') == 'front'
+                    else coach.coach_notes(res['recommendations'], res['profile_name'])}
     return res
 
 
@@ -551,7 +552,8 @@ def rescore(sid: str, req: RescoreRequest):
         frontal.score_front(data, req.profile, flex, pains)
     else:
         engine.score_result(data, req.profile, flex, pains)
-    data['coach'] = {'text': coach.coach_notes(data['recommendations'], data['profile_name'])}
+    data['coach'] = {'text': frontal.coach_notes(data) if data.get('mode') == 'front'
+                     else coach.coach_notes(data['recommendations'], data['profile_name'])}
     _save(sid, data)
     return data
 

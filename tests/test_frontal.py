@@ -136,6 +136,28 @@ def test_front_findings_and_grading():
     assert frontal.checks(fr)
 
 
+def test_front_unusable_capture_is_not_graded():
+    """A side-on clip (or no modelled stroke) must not produce grades or directional advice."""
+    frames, times = synth_front()
+    out = frontal.analyze_front(frames, times, rider_height_cm=HEIGHT_CM)
+    fr = json.loads(json.dumps(out['frontal']))
+    fr['pelvis']['status'] = 'watch'
+    fr['pelvis']['rock_deg'] = 40.0
+    for quality, method in (({'frontal_ratio': 0.2}, 'harmonic'), ({'frontal_ratio': 0.9}, 'percentile')):
+        res = {'mode': 'front', 'frontal': fr, 'method': method, 'quality': quality, 'rider': {}}
+        frontal.score_front(res, 'road_endurance')
+        assert [f['key'] for f in res['findings']] == ['refilm']
+        assert not any(c['status'] == 'watch' for c in res['checks'])
+        assert 'Start on the' not in res['findings'][0]['detail']
+        assert 'Re-film' in frontal.coach_notes(res)
+    # a good capture keeps the grade
+    res = {'mode': 'front', 'frontal': fr, 'method': 'harmonic', 'quality': {'frontal_ratio': 0.9}, 'rider': {}}
+    frontal.score_front(res, 'road_endurance')
+    assert any(f['key'] == 'pelvic_rock' and f['severity'] == 'watch' for f in res['findings'])
+    notes = frontal.coach_notes(res)
+    assert 'Front-view summary' in notes and 'angles' not in notes
+
+
 def test_front_result_is_strict_json_and_pdf(tmp_path):
     frames, times = synth_front()
     # gaps: a few frames with no detection at all

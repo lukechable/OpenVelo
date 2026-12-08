@@ -328,8 +328,9 @@ def generate_front_report(result, snapshot_paths, output_path=None, coach_text=N
         pdf.set_text_color(90, 90, 90)
         pdf.multi_cell(0, 4.5, _latin("Knee offsets are measured from the hip-ankle line: + inward toward the top tube, "
                                       "- outward. TDC = knee at its highest point. Only pelvic rock is graded (seated "
-                                      "riders roll about 2 deg each way, Sauer et al. 2007). Knee travel varies 2-8 cm "
-                                      "between riders (Ruby et al. 1992), so it is for reference and for comparing your "
+                                      "riders roll only a few degrees, Sauer et al. 2007; the 5 deg flag is a "
+                                      "heuristic). Knee travel varies 2-8 cm between riders (Ruby et al. 1992, via "
+                                      "FitzGibbon et al. 2016), so it is for reference and for comparing your "
                                       "own fits before and after a change."),
                        new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         pdf.set_text_color(0, 0, 0)

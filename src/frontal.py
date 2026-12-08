@@ -65,9 +65,11 @@ Evidence used for thresholds (also listed in README "Front-view analysis")
   grade knee-path shape as "wrong".
 * Sauer JL, Potter JJ, Weisshaar CL, Ploeg HL, Thelen DG (2007). Influence of
   gender, power, and hand position on pelvic motion during seated cycling. Med Sci
-  Sports Exerc 39(12):2204-2211. The pelvis rolls laterally about 2 deg toward the
-  downstroke side (~4 deg peak to peak). -> pelvic rock above 5 deg is flagged
-  "worth a look" (the 2D hip keypoints add a little noise on top of the true roll).
+  Sports Exerc 39(12):2204-2211. Measured how the pelvis rolls in seated
+  cycling; the roll is a few degrees. Only the abstract was checked, not the
+  exact obliquity range, so the 5 deg peak-to-peak "worth a look" limit is a
+  conservative heuristic, not a published cut-off (2D hip keypoints also add
+  some noise on top of the true roll).
 * Leg-length discrepancy: no peer-reviewed shim threshold exists. Fitter guidance
   (e.g. BikeRadar, RoadBikeRider) is to check cleats/saddle first, confirm a
   structural difference clinically, and only shim above ~5-6 mm (often half the
@@ -100,7 +102,7 @@ KNEE_TRAVEL_RANGE_MM = (20.0, 80.0)  # Ruby et al. (1992): 2-8 cm knee-centre fr
 POWER_PHASE = (30.0, 150.0)        # crank angles treated as the power (extension) phase
 SYMMETRY_NOTE_MM = 10.0            # Sanderson (via FitzGibbon 2016): wedges change knee path ~10 mm
 POWER_MEDIAL_NOTE_MM = 10.0        # Bailey et al. (2003): medial knee during extension
-PELVIC_ROCK_WATCH_DEG = 5.0        # Sauer et al. (2007): ~2 deg roll each way
+PELVIC_ROCK_WATCH_DEG = 5.0        # heuristic; seated roll is a few deg (Sauer et al. 2007)
 TILT_NOTE_MM = 5.0                 # common fitter rule of thumb for LLD (not peer reviewed)
 TILT_NOTE_DEG = 2.0
 FRONTAL_RATIO_MIN = 0.5            # shoulder width / torso length; a side view reads <= 0.35
@@ -466,12 +468,32 @@ CAUTIOUS = ("Check cleat rotation and position, stance width (pedal spacers or l
             "a fitter.")
 
 
-def findings(fr, pains=()):
+def capture_problems(res):
+    """Reasons a front-view result can't support grading or directional advice (empty list = usable)."""
+    q = res.get('quality') or {}
+    out = []
+    ratio = q.get('frontal_ratio')
+    if ratio is not None and ratio < FRONTAL_RATIO_MIN:
+        out.append("the camera doesn't look square to the front or back of the rider")
+    if res.get('method') not in (None, 'harmonic'):
+        out.append("a steady pedal stroke couldn't be modelled")
+    return out
+
+
+def findings(fr, pains=(), problems=()):
     """Plain-language findings: [{severity: 'watch'|'info'|'ok', title, detail, key}].
 
     Leads with left/right differences (absolute knee travel varies 2-8 cm between
-    riders and isn't graded). Only pelvic rock carries a 'watch' grade.
+    riders and isn't graded). Only pelvic rock carries a 'watch' grade. When the
+    capture itself is unusable (`problems`), the only finding is a re-film request.
     """
+    if problems:
+        return [{'severity': 'info', 'key': 'refilm',
+                 'title': 'Re-film before reading these numbers',
+                 'detail': f"This clip can't be graded: {'; '.join(problems)}. Place the camera on the rider's "
+                           "centre line, 2–3 m in front of (or behind) the bike at knee–hip height, keep it level, "
+                           "and film at least 10 seconds of steady pedalling. If this is a side-on clip, choose "
+                           "Side view instead. Treat the measurements as reference only."}]
     out = []
     u = fr.get('unit', 'mm')
     th = fr.get('thresholds') or {}
@@ -515,7 +537,7 @@ def findings(fr, pains=()):
     if pel.get('status') == 'watch':
         out.append({'severity': 'watch', 'key': 'pelvic_rock',
                     'title': f"Your pelvis rocks {pel['rock_deg']:.0f}° side to side",
-                    'detail': "Seated riders typically roll about 2° each way (Sauer et al., 2007). More rocking "
+                    'detail': "Seated riders' pelvises roll only a few degrees (Sauer et al., 2007). More rocking "
                               "usually means the saddle is too high (check knee extension in a side-view fit) or "
                               "the saddle doesn't support you (width/shape). Fix saddle height first, then re-film "
                               "(a view from behind shows the pelvis best)."})
@@ -547,8 +569,11 @@ def recommendations_from(finds):
             for f in finds if f['severity'] in pri]
 
 
-def checks(fr):
-    """Metric cards shared by the web report and the PDF: [{key, label, value, unit, status, detail}]."""
+def checks(fr, graded=True):
+    """Metric cards shared by the web report and the PDF: [{key, label, value, unit, status, detail}].
+
+    graded=False (unusable capture) reports every card as 'info'.
+    """
     u = fr.get('unit', 'mm')
     out = []
     legs, sym, pel, sway = (fr.get(k) or {} for k in ('legs', 'symmetry', 'pelvis', 'sway'))
@@ -577,8 +602,8 @@ def checks(fr):
                               f"{leg.get('knee_over_foot_90') or 0:+.0f} {u}."})
     if pel:
         out.append({'key': 'pelvic_rock', 'label': 'Pelvic rock (side to side)', 'value': pel.get('rock_deg'),
-                    'unit': '°', 'status': pel.get('status', 'ok'),
-                    'detail': "Peak-to-peak roll of the hip line over the stroke. Typical ≈ 4° (about 2° each way); "
+                    'unit': '°', 'status': pel.get('status', 'ok') if graded else 'info',
+                    'detail': "Peak-to-peak roll of the hip line over the stroke. Seated riders roll only a few degrees; "
                               f"flagged above {PELVIC_ROCK_WATCH_DEG:.0f}°."})
         out.append({'key': 'pelvic_tilt', 'label': 'Average pelvic tilt', 'value': pel.get('tilt_deg'), 'unit': '°',
                     'status': 'info', 'signed': True,
@@ -602,15 +627,37 @@ def checks(fr):
     return out
 
 
+def coach_notes(res):
+    """Front-view counterpart of coach.coach_notes (knee tracking, not joint angles)."""
+    finds = res.get('findings') or []
+    lines = ["Front-view summary: how your knees track and how steady your pelvis is."]
+    if any(f['key'] == 'refilm' for f in finds):
+        f = next(f for f in finds if f['key'] == 'refilm')
+        lines.append(f"{f['title']}. {f['detail']}")
+    elif not res.get('recommendations'):
+        lines.append("Your knees track evenly left to right and nothing stands out. Knee paths vary a lot between "
+                     "riders, so keep this fit as your baseline and re-film after any cleat, insole or saddle "
+                     "change to compare.")
+    else:
+        lines.append("What stands out, most important first:")
+        for i, r in enumerate(res['recommendations'], 1):
+            lines.append(f"{i}. {r['title']}. {r['detail']}")
+    lines.append("Change one thing at a time, ride with it for a few days, then re-film from the same spot. "
+                 "Left/right differences and before/after changes mean more than any single number, and comfort "
+                 "and pain-free riding come first.")
+    return "\n\n".join(lines)
+
+
 def score_front(res, profile_key, flexibility='average', pains=()):
     """Front-view equivalent of engine.score_result: findings, plan and profile labels (no angle score)."""
     res['profile'] = profile_key
     res['profile_name'] = fp.PROFILES[profile_key]['name']
     res['rider'] = dict(res.get('rider') or {}, flexibility=flexibility, pains=list(pains or ()))
     fr = res.get('frontal') or {}
-    res['findings'] = findings(fr, pains)
+    problems = capture_problems(res)
+    res['findings'] = findings(fr, pains, problems)
     res['recommendations'] = recommendations_from(res['findings'])
-    res['checks'] = checks(fr)
+    res['checks'] = checks(fr, graded=not problems)
     res['score'] = None
     res.setdefault('metrics', {})
     res.setdefault('statuses', {})
@@ -982,7 +1029,8 @@ def analyze_front_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None, 
     return res
 
 
-__all__ = ['analyze_front', 'analyze_front_video', 'score_front', 'findings', 'checks', 'render_trace_panel']
+__all__ = ['analyze_front', 'analyze_front_video', 'score_front', 'findings', 'checks', 'coach_notes',
+           'capture_problems', 'render_trace_panel']
 
 if __name__ == '__main__':  # pragma: no cover - manual smoke test
     import json
