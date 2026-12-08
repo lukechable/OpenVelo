@@ -18,7 +18,7 @@ def main():
     args = parser.parse_args()
 
     url = f"http://{args.host}:{args.port}"
-    print(f"\n  OpenVelo 2.0 is running at {url}")
+    print(f"\n  OpenVelo is running at {url}")
     print("  Press Ctrl+C to stop.\n")
 
     if not args.no_browser:

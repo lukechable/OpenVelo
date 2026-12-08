@@ -213,8 +213,10 @@ def near_side_tracks(frames, facing_side):
     for j in ('ear', 'shoulder', 'hip'):
         xy, c, _ = _raw(frames, f'{near}_{j}')
         xy2, c2, _ = _raw(frames, f'{far}_{j}')
-        # Use the far-side point only when the near one is missing
-        use_far = (~np.all(np.isfinite(xy), axis=1)) & np.all(np.isfinite(xy2), axis=1)
+        # Use the far-side point only when the near one is missing (absent or below CONF_MIN)
+        near_ok = np.all(np.isfinite(xy), axis=1) & (c >= CONF_MIN)
+        far_ok = np.all(np.isfinite(xy2), axis=1) & (c2 * 0.8 >= CONF_MIN)
+        use_far = ~near_ok & far_ok
         out[j] = np.where(use_far[:, None], xy2, xy)
         conf[j] = np.where(use_far, c2 * 0.8, c)
 
@@ -380,7 +382,7 @@ def fit_circle_robust(pts, iters=15):
     d = np.hypot(pts[:, 0] - cx, pts[:, 1] - cy)
     rms = float(np.sqrt(np.mean((d - r) ** 2)))
     ang = np.degrees(np.arctan2(pts[:, 1] - cy, pts[:, 0] - cx))
-    coverage = len(np.unique(((ang + 180) // 30).astype(int))) / 12.0
+    coverage = len(np.unique(((ang + 180) // 30).astype(int) % 12)) / 12.0
     return {'cx': float(cx), 'cy': float(cy), 'r': float(abs(r)), 'rms': rms, 'coverage': coverage}
 
 
@@ -411,7 +413,7 @@ def smooth_phase(theta, fps, window_s=0.35):
     if good.sum() < 10:
         return theta
     win = int(round(window_s * fps)) | 1
-    if savgol_filter is None or win < 5:
+    if savgol_filter is None or win < 5 or win > len(unw):
         return theta
     idx = np.arange(len(unw))
     filled = np.interp(idx, idx[good], unw[good])

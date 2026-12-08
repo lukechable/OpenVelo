@@ -49,6 +49,7 @@ export const dateFmt = (iso) => {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(d);
 };
 export function clock(t) {
+  t = Math.round(t * 10) / 10; // round first so 59.97 s reads 1:00.0, not 0:60.0
   const m = Math.floor(t / 60);
   const s = t - m * 60;
   return `${m}:${s.toFixed(1).padStart(4, "0")}`;

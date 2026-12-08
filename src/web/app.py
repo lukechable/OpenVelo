@@ -12,13 +12,16 @@ import sys
 import tempfile
 import threading
 import time
+import math
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 
 import cv2
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -39,9 +42,35 @@ MEDIA_TYPES = {'.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktim
                '.avi': 'video/x-msvideo', '.mkv': 'video/x-matroska', '.jpg': 'image/jpeg',
                '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}
 
+# Uploads larger than this are rejected (override with OPENVELO_MAX_UPLOAD_MB).
+MAX_UPLOAD_BYTES = int(float(os.environ.get('OPENVELO_MAX_UPLOAD_MB', '2048')) * 1024 * 1024)
+JOB_TTL_S = 3600  # finished jobs are forgotten after an hour
+
 app = FastAPI(title="OpenVelo Studio", version=VERSION)
 os.makedirs(SESSIONS_DIR, exist_ok=True)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.middleware("http")
+async def reject_cross_origin_writes(request: Request, call_next):
+    """Block other websites from driving the local studio (CSRF).
+
+    Multipart form POSTs need no CORS preflight, so without this any page the
+    rider visits could start jobs or rescore fits on 127.0.0.1. Browsers always
+    send Origin on cross-origin POST/DELETE; scripts and curl usually don't.
+    """
+    if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+        try:
+            too_big = int(request.headers.get('content-length') or 0) > MAX_UPLOAD_BYTES + 1024 * 1024
+        except ValueError:
+            too_big = False
+        if too_big:  # reject before Starlette spools the body to disk
+            return JSONResponse({'detail': f"File too large (limit {MAX_UPLOAD_BYTES // (1024 * 1024)} MB)."},
+                                status_code=413)
+        origin = request.headers.get('origin')
+        if origin is not None and urlsplit(origin).netloc.lower() != request.headers.get('host', '').lower():
+            return JSONResponse({'detail': 'Cross-origin request blocked.'}, status_code=403)
+    return await call_next(request)
 
 
 # --------------------------------------------------------------------------- #
@@ -67,13 +96,29 @@ def _load(sid):
         return json.load(f)
 
 
+def _json_safe(obj):
+    """Replace NaN/inf with None (and numpy scalars with Python ones) so the result is strict JSON."""
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    if hasattr(obj, 'item') and not isinstance(obj, (str, bytes)):  # numpy scalar
+        try:
+            obj = obj.item()
+        except (TypeError, ValueError):
+            return obj
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return None
+    return obj
+
+
 def _save(sid, data):
     if sid == DEMO_ID:
         return
     path = os.path.join(_session_dir(sid), 'result.json')
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(data, f, separators=(',', ':'))
+        json.dump(_json_safe(data), f, separators=(',', ':'), allow_nan=False)
     os.replace(tmp, path)
 
 
@@ -87,6 +132,8 @@ def _media_path(sid, data):
 
 
 def _summary(data):
+    if not isinstance(data, dict) or 'id' not in data:
+        raise ValueError("not a session")
     return {
         'id': data['id'], 'created': data.get('created'), 'title': data.get('title'),
         'mode': data.get('mode'), 'profile': data.get('profile'), 'profile_name': data.get('profile_name'),
@@ -94,6 +141,39 @@ def _summary(data):
         'quality': (data.get('quality') or {}).get('grade'),
         'thumb': f"/api/sessions/{data['id']}/snapshots/{next(iter(data.get('snapshots') or {}), 'none')}.jpg",
     }
+
+
+def _save_upload(upload, dest):
+    """Stream an upload to disk, enforcing MAX_UPLOAD_BYTES."""
+    written = 0
+    with open(dest, 'wb') as out:
+        while True:
+            chunk = upload.file.read(1024 * 1024)
+            if not chunk:
+                break
+            written += len(chunk)
+            if written > MAX_UPLOAD_BYTES:
+                raise HTTPException(413, f"File too large (limit {MAX_UPLOAD_BYTES // (1024 * 1024)} MB).")
+            out.write(chunk)
+
+
+def _check_inputs(profile, backend, crank_mm, rider_height):
+    if profile not in fp.PROFILES:
+        raise HTTPException(400, f"Unknown riding style '{profile}'")
+    if backend != 'auto' and backend not in pb.BACKENDS:
+        raise HTTPException(400, f"Unknown pose engine '{backend}'")
+    if rider_height is not None and not (100 <= rider_height <= 230):
+        raise HTTPException(400, "Enter a height between 100 and 230 cm.")
+    if not (150 <= crank_mm <= 185):
+        raise HTTPException(400, "Enter a crank length between 150 and 185 mm.")
+
+
+def _sample_path(sample_id):
+    path = os.path.realpath(os.path.join(SAMPLES_DIR, sample_id))
+    if (not path.startswith(os.path.realpath(SAMPLES_DIR) + os.sep) or not os.path.isfile(path)
+            or not path.lower().endswith(VIDEO_EXT + IMAGE_EXT)):
+        raise HTTPException(404, "Sample not found")
+    return path
 
 
 def _finalize(sid, res, source, title, rider):
@@ -127,12 +207,22 @@ def _set_job(jid, **kw):
         JOBS[jid].update(kw, updated=time.time())
 
 
+def _prune_jobs():
+    """Drop finished jobs nobody has polled for a while (call with JOBS_LOCK held)."""
+    cutoff = time.time() - JOB_TTL_S
+    for jid in [j for j, job in JOBS.items()
+                if job['status'] in ('done', 'error') and job.get('updated', job['created']) < cutoff]:
+        del JOBS[jid]
+
+
 def _run_job(jid, sid, media_path, media_type, params, source, title, rider):
     with WORKER:
         _set_job(jid, status='running', stage='detect', progress=0.02, message='Starting')
         try:
             def cb(frac, msg, stage='track'):
-                _set_job(jid, progress=round(float(frac), 3), message=msg, stage=stage)
+                frac = float(frac)
+                frac = min(1.0, max(0.0, frac)) if math.isfinite(frac) else 0.0
+                _set_job(jid, progress=round(frac, 3), message=msg, stage=stage)
 
             if media_type == 'video':
                 res = engine.analyze_video(media_path, progress_cb=cb, **params)
@@ -189,9 +279,7 @@ def get_config():
 
 @app.get("/api/samples/{folder}/{filename}")
 def get_sample_media(folder: str, filename: str):
-    path = os.path.abspath(os.path.join(SAMPLES_DIR, folder, filename))
-    if not path.startswith(SAMPLES_DIR + os.sep) or not os.path.isfile(path):
-        raise HTTPException(404, "Sample not found")
+    path = _sample_path(os.path.join(folder, filename))
     ext = os.path.splitext(filename)[1].lower()
     return FileResponse(path, media_type=MEDIA_TYPES.get(ext, 'application/octet-stream'))
 
@@ -206,7 +294,7 @@ def get_pose_model():
 
 
 @app.post("/api/jobs")
-async def create_job(
+def create_job(
     file: Optional[UploadFile] = File(None),
     sample_id: Optional[str] = Form(None),
     profile: str = Form(fp.DEFAULT_PROFILE),
@@ -217,15 +305,10 @@ async def create_job(
     flexibility: str = Form("average"),
     pains: Optional[str] = Form(""),
 ):
-    if profile not in fp.PROFILES:
-        raise HTTPException(400, f"Unknown riding style '{profile}'")
+    _check_inputs(profile, backend, crank_mm, rider_height)
     if flexibility not in fp.FLEXIBILITY:
         flexibility = 'average'
     pain_list = [p for p in (pains or '').split(',') if p in fp.PAINS]
-    if rider_height is not None and not (100 <= rider_height <= 230):
-        raise HTTPException(400, "Enter a height between 100 and 230 cm.")
-    if not (150 <= crank_mm <= 185):
-        raise HTTPException(400, "Enter a crank length between 150 and 185 mm.")
 
     sid = datetime.now().strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:6]
     sdir = _session_dir(sid)
@@ -238,16 +321,20 @@ async def create_job(
             raise HTTPException(400, "Upload a video (MP4, MOV, WebM) or a photo (JPG, PNG, WebP).")
         media_type = 'image' if ext in IMAGE_EXT else 'video'
         fname = f'source{ext}'
-        with open(os.path.join(sdir, fname), 'wb') as out:
-            shutil.copyfileobj(file.file, out)
+        try:
+            _save_upload(file, os.path.join(sdir, fname))
+        except BaseException:
+            shutil.rmtree(sdir, ignore_errors=True)
+            raise
         source = {'file': fname, 'name': file.filename, 'type': media_type}
         media_path = os.path.join(sdir, fname)
         title = os.path.splitext(file.filename)[0][:60]
     elif sample_id:
-        path = os.path.abspath(os.path.join(SAMPLES_DIR, sample_id))
-        if not path.startswith(SAMPLES_DIR + os.sep) or not os.path.isfile(path):
+        try:
+            path = _sample_path(sample_id)
+        except HTTPException:
             shutil.rmtree(sdir, ignore_errors=True)
-            raise HTTPException(404, "Sample not found")
+            raise
         media_type = 'image' if path.lower().endswith(IMAGE_EXT) else 'video'
         source = {'sample': sample_id, 'name': os.path.basename(path), 'type': media_type}
         media_path = path
@@ -261,6 +348,7 @@ async def create_job(
     rider = {'name': (rider_name or '').strip()[:60], 'height_cm': rider_height, 'crank_mm': crank_mm}
     jid = uuid.uuid4().hex
     with JOBS_LOCK:
+        _prune_jobs()
         JOBS[jid] = {'id': jid, 'status': 'queued', 'progress': 0.0, 'stage': 'upload',
                      'message': 'Queued', 'session_id': None, 'error': None, 'created': time.time()}
     threading.Thread(target=_run_job, args=(jid, sid, media_path, media_type, params, source, title, rider),
@@ -286,7 +374,7 @@ def list_sessions():
             try:
                 with open(p, 'r', encoding='utf-8') as f:
                     out.append(_summary(json.load(f)))
-            except (OSError, ValueError):
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue
     return {'sessions': out}
 
@@ -320,14 +408,20 @@ def get_session_media(sid: str):
 @app.get("/api/sessions/{sid}/frame")
 def get_session_frame(sid: str, t: float = 0.0, w: int = 960):
     """Decoded frame at time t, for browsers that can't play the uploaded codec."""
+    if not math.isfinite(t):
+        raise HTTPException(400, "Invalid time")
     data = _load(sid)
     path = _media_path(sid, data)
     cap = cv2.VideoCapture(path) if path else None
     if cap is None or not cap.isOpened():
+        if cap is not None:
+            cap.release()
         raise HTTPException(404, "Video unavailable")
-    cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, t) * 1000.0)
-    ok, img = cap.read()
-    cap.release()
+    try:
+        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, t) * 1000.0)
+        ok, img = cap.read()
+    finally:
+        cap.release()
     if not ok:
         raise HTTPException(404, "Frame unavailable")
     jpg = engine._to_jpeg(img, width=max(320, min(w, 1600)), quality=82)
@@ -379,17 +473,24 @@ def session_pdf(sid: str):
 def session_video(sid: str):
     """Side-by-side analysis video (ride + live posture panel), rendered once and cached."""
     data = _load(sid)
+    if data.get('mode') == 'image' or (data.get('source') or {}).get('type') == 'image':
+        raise HTTPException(400, "Analysis videos are only available for video fits.")
     out = os.path.join(_session_dir(sid), 'analysis.mp4')
     if not os.path.isfile(out):
         path = _media_path(sid, data)
         if not path or not os.path.isfile(path):
             raise HTTPException(404, "The original video is no longer available.")
-        try:
-            with WORKER:
-                video_export.render_analysis_video(data, path, out + '.tmp.mp4')
-        except engine.AnalysisError as e:
-            raise HTTPException(400, str(e))
-        os.replace(out + '.tmp.mp4', out)
+        with WORKER:
+            if not os.path.isfile(out):  # another request may have rendered it while we waited
+                tmp = out + '.tmp.mp4'
+                try:
+                    video_export.render_analysis_video(data, path, tmp)
+                    os.replace(tmp, out)
+                except engine.AnalysisError as e:
+                    raise HTTPException(400, str(e))
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
     return FileResponse(out, media_type='video/mp4', filename=f"openvelo-analysis-{sid}.mp4")
 
 
@@ -397,7 +498,7 @@ def session_video(sid: str):
 # Synchronous endpoint kept for scripts and older clients
 # --------------------------------------------------------------------------- #
 @app.post("/api/analyze")
-async def analyze_media(
+def analyze_media(
     file: Optional[UploadFile] = File(None),
     sample_id: Optional[str] = Form(None),
     profile: str = Form(fp.DEFAULT_PROFILE),
@@ -405,26 +506,29 @@ async def analyze_media(
     crank_mm: float = Form(172.5),
     rider_height: Optional[float] = Form(None),
 ):
+    _check_inputs(profile, backend, crank_mm, rider_height)
     tmp = None
     try:
         if file and file.filename:
             suffix = os.path.splitext(file.filename)[1].lower() or '.mp4'
-            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as t:
-                shutil.copyfileobj(file.file, t)
-                tmp = path = t.name
+            if suffix not in VIDEO_EXT + IMAGE_EXT:
+                raise HTTPException(400, "Upload a video (MP4, MOV, WebM) or a photo (JPG, PNG, WebP).")
+            fd, tmp = tempfile.mkstemp(suffix=suffix)
+            os.close(fd)
+            _save_upload(file, tmp)
+            path = tmp
         elif sample_id:
-            path = os.path.abspath(os.path.join(SAMPLES_DIR, sample_id))
-            if not path.startswith(SAMPLES_DIR + os.sep) or not os.path.isfile(path):
-                raise HTTPException(404, "Sample not found")
+            path = _sample_path(sample_id)
         else:
             raise HTTPException(400, "Choose a video or photo to analyse.")
-        if path.lower().endswith(IMAGE_EXT):
-            res = engine.analyze_image(path, profile_key=profile, backend=backend)
-        else:
-            res = engine.analyze_video(path, profile_key=profile, backend=backend, crank_mm=crank_mm,
-                                       rider_height_cm=rider_height)
+        with WORKER:
+            if path.lower().endswith(IMAGE_EXT):
+                res = engine.analyze_image(path, profile_key=profile, backend=backend)
+            else:
+                res = engine.analyze_video(path, profile_key=profile, backend=backend, crank_mm=crank_mm,
+                                           rider_height_cm=rider_height)
         res['snapshots'] = {k: {'title': s['title']} for k, s in (res.get('snapshots') or {}).items()}
-        return res
+        return _json_safe(res)
     except engine.AnalysisError as e:
         raise HTTPException(422, str(e))
     finally:

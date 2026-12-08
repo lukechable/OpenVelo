@@ -110,8 +110,9 @@ export function renderStrokeChart(root, tableRoot, keyRoot, stroke, ranges, join
   const show = (clientX) => {
     const r = chart.getBoundingClientRect();
     const sx = ((clientX - r.left) / r.width) * W;
-    const t = Math.max(0, Math.min(355, Math.round((((sx - M.l) / IW) * 360) / 5) * 5));
-    const i = theta.indexOf(t);
+    // 360° is TDC again (the curve wraps), so snap there too and read index 0
+    const t = Math.max(0, Math.min(360, Math.round((((sx - M.l) / IW) * 360) / 5) * 5));
+    const i = theta.indexOf(t % 360);
     hLine.setAttribute("x1", x(t));
     hLine.setAttribute("x2", x(t));
     hover.setAttribute("visibility", "visible");

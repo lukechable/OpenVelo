@@ -195,67 +195,73 @@ def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
         raise AnalysisError("Unable to open this video. Export it as MP4 (H.264) and try again.")
 
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    if src_fps <= 1 or src_fps > 240:
+    if not np.isfinite(src_fps) or src_fps <= 1 or src_fps > 240:
         src_fps = 30.0
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+    # webm/mkv without an index can report a negative (or NaN) frame count
+    total = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+    total = max(0, int(total)) if np.isfinite(total) else 0
     stride = max(1, int(round(src_fps / float(target_fps))))
     max_src_frames = int(max_seconds * src_fps) if max_seconds else None
     if max_src_frames and total:
         total = min(total, max_src_frames)
 
-    backend = resolve_backend(backend)
-    report(0.02, f"Loading {pb.BACKENDS[backend]['name']}", 'detect')
-    try:
-        detector = pb.make_backend(backend, mode='video')
-    except Exception:
-        if backend == 'mediapipe':
-            raise
-        backend = 'mediapipe'
-        detector = pb.make_backend(backend, mode='video')
-
     raw_frames, times, src_indices, back_profiles = [], [], [], []
     side_votes = {'left': 0, 'right': 0}
     processed = detected = 0
     frame_size = None
+    detector = None
+    try:
+        backend = resolve_backend(backend)
+        report(0.02, f"Loading {pb.BACKENDS[backend]['name']}", 'detect')
+        try:
+            detector = pb.make_backend(backend, mode='video')
+        except Exception:
+            if backend == 'mediapipe':
+                raise
+            backend = 'mediapipe'
+            detector = pb.make_backend(backend, mode='video')
 
-    src_idx = -1
-    last_t = -1.0
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            break
-        src_idx += 1
-        if max_src_frames and src_idx >= max_src_frames:
-            break
-        if src_idx % stride:
-            continue
-        pos_ms = cap.get(cv2.CAP_PROP_POS_MSEC)
-        t = pos_ms / 1000.0 if pos_ms and pos_ms > 0 else src_idx / src_fps
-        if t <= last_t:  # variable-frame-rate files can report stale timestamps
-            t = last_t + stride / src_fps
-        last_t = t
+        src_idx = -1
+        last_t = -1.0
+        while True:
+            ret, frame = cap.read()
+            if not ret:
+                break
+            src_idx += 1
+            if max_src_frames and src_idx >= max_src_frames:
+                break
+            if src_idx % stride:
+                continue
+            pos_ms = cap.get(cv2.CAP_PROP_POS_MSEC)
+            t = pos_ms / 1000.0 if pos_ms and pos_ms > 0 else src_idx / src_fps
+            # variable-frame-rate files can report stale timestamps; MediaPipe also needs
+            # strictly increasing whole-millisecond timestamps
+            if int(t * 1000) <= int(last_t * 1000):
+                t = last_t + stride / src_fps
+            last_t = t
 
-        frame = _resize(frame, max_width)
-        frame_size = frame.shape[1], frame.shape[0]
-        processed += 1
-        raw = detector.process(frame, ts_ms=int(t * 1000))
-        prof = None
-        if raw:
-            detected += 1
-            f_side = core.detect_side({k: v[:2] for k, v in raw.items()})
-            side_votes[f_side] += 1
-            prof = _back_profile(getattr(detector, 'last_mask', None), raw, f_side)
-        back_profiles.append(prof)
-        raw_frames.append(raw or {})
-        times.append(t)
-        src_indices.append(src_idx)
+            frame = _resize(frame, max_width)
+            frame_size = frame.shape[1], frame.shape[0]
+            processed += 1
+            raw = detector.process(frame, ts_ms=int(t * 1000))
+            prof = None
+            if raw:
+                detected += 1
+                f_side = core.detect_side({k: v[:2] for k, v in raw.items()})
+                side_votes[f_side] += 1
+                prof = _back_profile(getattr(detector, 'last_mask', None), raw, f_side)
+            back_profiles.append(prof)
+            raw_frames.append(raw or {})
+            times.append(t)
+            src_indices.append(src_idx)
 
-        if processed % 6 == 0:
-            frac = (src_idx / total) if total else 0.5
-            report(0.05 + 0.75 * min(frac, 1.0), f"Tracking rider · {t:.1f} s", 'track')
-
-    cap.release()
-    detector.close()
+            if processed % 6 == 0:
+                frac = (src_idx / total) if total else 0.5
+                report(0.05 + 0.75 * min(frac, 1.0), f"Tracking rider · {t:.1f} s", 'track')
+    finally:
+        cap.release()
+        if detector is not None:
+            detector.close()
 
     duration = times[-1] - times[0] if len(times) > 1 else 0.0
     if processed == 0:
@@ -365,7 +371,9 @@ def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
     if post:
         idx = post.pop('frame_index')
         keep = np.arange(0, len(posture.STATIONS), 2)
-        track['back'] = [None if p is None else [[round(q[0] / fw, 4), round(q[1] / fh, 4)] for q in p[0][keep]]
+        # Interior stations can be NaN (silhouette edge not found): drop them, NaN isn't valid JSON
+        track['back'] = [None if p is None else [[round(q[0] / fw, 4), round(q[1] / fh, 4)] for q in p[0][keep]
+                                                 if np.all(np.isfinite(q))]
                          for p in back_profiles]
         track['back_index'] = idx
         track['back_thresholds'] = post['thresholds']
@@ -489,21 +497,23 @@ def _grab_snapshots(path, src_indices, tracks, ang, key, max_width, back_profile
     """Annotated JPEG key frames drawn from the smoothed, identity-corrected tracks."""
     cap = cv2.VideoCapture(path)
     out = {}
-    for name, (n, title) in key.items():
-        cap.set(cv2.CAP_PROP_POS_FRAMES, src_indices[n])
-        ok, img = cap.read()
-        if not ok:
-            continue
-        img = _resize(img, max_width)
-        lm = {j: tracks[j][n] for j in kin.SIDE_JOINTS if np.all(np.isfinite(tracks[j][n]))}
-        angles = {'knee': ang['knee'][n], 'hip': ang['hip'][n], 'elbow': ang['elbow'][n],
-                  'arm_torso': ang['shoulder'][n]}
-        angles = {k: float(v) for k, v in angles.items() if np.isfinite(v)}
-        prof = back_profiles[n] if back_profiles else None
-        back = (prof[0], posture.roundness_index(prof[1])) if prof is not None else None
-        draw_overlay(img, lm, angles, back=back)
-        out[name] = {'title': title, 'jpg': _to_jpeg(img, width=1100, quality=88), 'angles': angles}
-    cap.release()
+    try:
+        for name, (n, title) in key.items():
+            cap.set(cv2.CAP_PROP_POS_FRAMES, src_indices[n])
+            ok, img = cap.read()
+            if not ok:
+                continue
+            img = _resize(img, max_width)
+            lm = {j: tracks[j][n] for j in kin.SIDE_JOINTS if np.all(np.isfinite(tracks[j][n]))}
+            angles = {'knee': ang['knee'][n], 'hip': ang['hip'][n], 'elbow': ang['elbow'][n],
+                      'arm_torso': ang['shoulder'][n]}
+            angles = {k: float(v) for k, v in angles.items() if np.isfinite(v)}
+            prof = back_profiles[n] if back_profiles else None
+            back = (prof[0], posture.roundness_index(prof[1])) if prof is not None else None
+            draw_overlay(img, lm, angles, back=back)
+            out[name] = {'title': title, 'jpg': _to_jpeg(img, width=1100, quality=88), 'angles': angles}
+    finally:
+        cap.release()
     return out
 
 

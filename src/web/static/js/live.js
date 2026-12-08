@@ -89,14 +89,22 @@ function measureLuma(video, scratch) {
 }
 
 async function startStream(deviceId) {
-  state.stream?.getTracks().forEach((t) => t.stop());
-  state.stream = await navigator.mediaDevices.getUserMedia({
+  const session = state;
+  session.stream?.getTracks().forEach((t) => t.stop());
+  const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
     video: { deviceId: deviceId ? { exact: deviceId } : undefined, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
   });
+  if (state !== session) {
+    // Closed (or reopened) while the permission prompt was up: don't leave the camera on
+    stream.getTracks().forEach((t) => t.stop());
+    return false;
+  }
+  session.stream = stream;
   const video = $("#live-video");
-  video.srcObject = state.stream;
+  video.srcObject = stream;
   await video.play();
+  return true;
 }
 
 async function fillCameras() {
@@ -146,10 +154,11 @@ function pickMime() {
 
 async function countdown() {
   const el = $("#live-count");
+  const session = state;
   for (const n of [3, 2, 1]) {
     el.textContent = String(n);
     await new Promise((r) => setTimeout(r, 1000));
-    if (!state) return false;
+    if (state !== session) return false;
   }
   el.textContent = "";
   return true;
@@ -158,14 +167,22 @@ async function countdown() {
 async function toggleRecord() {
   const btn = $("#btn-record");
   if (state.recorder) {
-    if ((performance.now() - state.recStart) / 1000 >= MIN_S) state.recorder.stop();
+    if ((performance.now() - state.recStart) / 1000 >= MIN_S && state.recorder.state !== "inactive") state.recorder.stop();
     return;
   }
   btn.disabled = true;
   if (!(await countdown())) return;
   const mime = pickMime();
   const chunks = [];
-  state.recorder = new MediaRecorder(state.stream, mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined);
+  try {
+    state.recorder = new MediaRecorder(state.stream, mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined);
+  } catch (err) {
+    state.recorder = null;
+    btn.disabled = false;
+    toast(`This browser can't record video here (${err.message}). Upload a recorded video instead.`, { tone: "error" });
+    return;
+  }
+  $("#live-camera").disabled = true; // switching cameras would end the recording
   state.recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   state.recorder.onstop = () => {
     const type = state.recorder.mimeType || "video/webm";
@@ -185,7 +202,7 @@ async function toggleRecord() {
     $("#live-rec-time").textContent = clock(t).slice(0, -2);
     btn.disabled = t < MIN_S;
     $("#live-status").textContent = t < MIN_S ? `Keep pedalling. You can stop in ${Math.ceil(MIN_S - t)} s` : "Recording. Stops automatically at 30 s.";
-    if (t >= RECORD_S) state.recorder.stop();
+    if (t >= RECORD_S && state.recorder.state !== "inactive") state.recorder.stop();
   }, 250);
 }
 
@@ -199,6 +216,7 @@ export function closeLive() {
   }
   state.stream?.getTracks().forEach((t) => t.stop());
   state = null;
+  $("#live-camera").disabled = false;
   const dlg = $("#dlg-live");
   if (dlg.open) dlg.close();
 }
@@ -210,7 +228,8 @@ export async function openLive(onDone) {
     toast("Camera access needs a secure page. Open the studio at http://127.0.0.1 on this computer.", { tone: "error" });
     return;
   }
-  state = { onDone, kneeHist: [], frame: 0, luma: 128, lastTime: -1, scratch: h("canvas", { width: 32, height: 18 }) };
+  closeLive(); // never run two sessions (and two camera streams) at once
+  const session = state = { onDone, kneeHist: [], frame: 0, luma: 128, lastTime: -1, scratch: h("canvas", { width: 32, height: 18 }) };
   const btn = $("#btn-record");
   btn.disabled = true;
   btn.replaceChildren(icon("circle-dot"), "Record 30 s");
@@ -223,14 +242,17 @@ export async function openLive(onDone) {
   msg.hidden = false;
   msg.textContent = "Allow camera access to continue.";
   try {
-    await startStream();
+    if (!(await startStream())) return;
     msg.replaceChildren(loaderBlock("Loading the pose model…"));
     await Promise.all([loadModel(setStatus), fillCameras()]);
-    if (!state) return;
+    if (state !== session) return;
     msg.hidden = true;
     btn.disabled = false;
     state.raf = requestAnimationFrame(loop);
   } catch (err) {
+    if (state !== session) return;
+    // e.g. the pose model failed to load: don't keep the camera running behind the error
+    session.stream?.getTracks().forEach((t) => t.stop());
     msg.textContent = err?.name === "NotAllowedError"
       ? "Camera access was blocked. Allow it in your browser's site settings, then try again."
       : `Unable to start the camera (${err?.message || err}). Upload a recorded video instead.`;
@@ -243,5 +265,10 @@ export function initLive() {
   $("#btn-live-close").addEventListener("click", closeLive);
   $("#btn-live-cancel").addEventListener("click", closeLive);
   $("#dlg-live").addEventListener("cancel", (e) => { e.preventDefault(); closeLive(); });
-  $("#live-camera").addEventListener("change", (e) => state && startStream(e.target.value));
+  $("#live-camera").addEventListener("change", (e) => {
+    if (!state || state.recorder) return;
+    startStream(e.target.value).catch((err) => {
+      if (state) toast(`Unable to switch camera (${err?.message || err}).`, { tone: "error" });
+    });
+  });
 }

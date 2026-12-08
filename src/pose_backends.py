@@ -104,7 +104,8 @@ def estimate_foot(kp, facing):
 
 def available():
     """Which backends can be imported in this environment."""
-    out = {'mediapipe': os.path.exists(MP_MODEL)}
+    import importlib.util
+    out = {'mediapipe': os.path.exists(MP_MODEL) and importlib.util.find_spec('mediapipe') is not None}
     try:
         import rtmlib  # noqa: F401
         import onnxruntime  # noqa: F401
@@ -171,7 +172,9 @@ class RTMPoseBackend:
             self.model = BodyWithFeet(mode=model_mode, backend='onnxruntime', device='cpu')
         else:
             # Detector runs every N frames; RTMPose tracks the box in between.
-            self.model = PoseTracker(solution, det_frequency=8, tracking=False,
+            # mode is passed explicitly: older rtmlib PoseTracker forwards its own default
+            # mode to the solution, silently overriding the partial (rtmpose-x ran as m)
+            self.model = PoseTracker(solution, det_frequency=8, tracking=False, mode=model_mode,
                                      backend='onnxruntime', device='cpu')
 
     def process(self, frame_bgr, ts_ms=0):

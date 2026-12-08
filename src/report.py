@@ -4,6 +4,7 @@ from datetime import datetime
 
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
+from PIL import Image
 
 from src import fit_profiles as fp
 
@@ -21,6 +22,12 @@ def _latin(text):
     for a, b in repl.items():
         text = text.replace(a, b)
     return text.encode('latin-1', 'replace').decode('latin-1')
+
+
+def _image_h(path, w):
+    """Rendered height (mm) of an image placed at width w."""
+    with Image.open(path) as im:
+        return w * im.height / float(im.width)
 
 
 class BikeFitPDF(FPDF):
@@ -96,7 +103,13 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
     pdf.section('Visual assessment')
     order = [k for k in ('bdc', 'tdc', 'front', 'photo') if k in snapshot_paths]
     if len(order) == 1:
-        pdf.image(snapshot_paths[order[0]], x=10, w=190)
+        # Shrink portrait photos so they fit on the page instead of running off the bottom
+        w = 190.0
+        avail = pdf.page_break_trigger - pdf.get_y() - 1
+        h = _image_h(snapshot_paths[order[0]], w)
+        if h > avail:
+            w = max(60.0, w * avail / h)
+        pdf.image(snapshot_paths[order[0]], x=10 + (190 - w) / 2, w=w)
     else:
         y = pdf.get_y()
         x_positions = [10, 105]
@@ -105,6 +118,10 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
             col = i % 2
             if col == 0 and i > 0:
                 y += row_h + 4
+            # An explicit y disables fpdf's auto page break: start a new page when the row won't fit
+            if col == 0 and y + _image_h(snapshot_paths[k], 93) > pdf.page_break_trigger:
+                pdf.add_page()
+                y = pdf.get_y()
             info = pdf.image(snapshot_paths[k], x=x_positions[col], y=y, w=93)
             row_h = max(row_h if col else 0, info.rendered_height)
         pdf.set_y(y + row_h + 4)

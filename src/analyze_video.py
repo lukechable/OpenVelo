@@ -101,7 +101,11 @@ def main():
     )
     print(f"\n✅ Fit Report successfully saved to: {args.output_pdf}\n")
     if args.video_out:
-        video_export.render_analysis_video(result, args.input, args.video_out)
+        try:
+            video_export.render_analysis_video(result, args.input, args.video_out)
+        except engine.AnalysisError as e:
+            print(f"❌ Analysis video not written: {e}")
+            sys.exit(1)
         print(f"✅ Analysis video saved to: {args.video_out}\n")
 
 

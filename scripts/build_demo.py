@@ -16,10 +16,11 @@ SAMPLE = 'videos/tes2.mp4'
 
 
 def main():
-    shutil.rmtree(web.DEMO_DIR, ignore_errors=True)
-    os.makedirs(web.DEMO_DIR)
+    # Analyse first so a failed run doesn't wipe the existing bundled demo
     res = engine.analyze_video(os.path.join(web.SAMPLES_DIR, SAMPLE), profile_key='tri_tt',
                                progress_cb=lambda f, m, s='': print(f"\r{f:5.0%} {m:<40}", end=''))
+    shutil.rmtree(web.DEMO_DIR, ignore_errors=True)
+    os.makedirs(web.DEMO_DIR)
     res = web._finalize(web.DEMO_ID, res, {'sample': SAMPLE, 'name': 'tes2.mp4', 'type': 'video'},
                         'Sample ride · TT bike on a trainer', {'name': 'Sample rider'})
     with open(os.path.join(web.DEMO_DIR, 'result.json'), 'w', encoding='utf-8') as f:

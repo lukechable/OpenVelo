@@ -206,7 +206,7 @@ def _left_frame(frame, track, i, scale):
 
 def _content_box(cap):
     """(x0, y0, x1, y1) of the picture inside any black letterbox/pillarbox bars."""
-    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+    n = max(1, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)))  # webm/mkv can report a negative count
     frames = []
     for k in (0.25, 0.5, 0.75):
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(n * k))
@@ -233,6 +233,8 @@ def _writer(path, size, fps):
         return lambda img: gen.send(np.ascontiguousarray(img[:, :, ::-1])), gen.close
     except ImportError:
         vw = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*'mp4v'), fps, size)
+        if not vw.isOpened():
+            raise engine.AnalysisError("Couldn't create the analysis video (no MP4 encoder available).")
         return vw.write, vw.release
 
 
@@ -246,17 +248,20 @@ def render_analysis_video(result, video_path, out_path, progress_cb=None):
     if not cap.isOpened():
         raise engine.AnalysisError("The original video is no longer available.")
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    sw, sh = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    x0, y0, x1, y1 = _content_box(cap) or (0, 0, sw, sh)
-    scale = OUT_H / (y1 - y0)
-    left_w = int(round((x1 - x0) * scale / 2)) * 2
-    times = np.asarray(track['t'])
-    panel = _Panel(post, post['heat']['t1'] - post['heat']['t0'])
-    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    write, close = _writer(out_path, (left_w + PANEL_W, OUT_H), fps)
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
-    n = 0
+    if not np.isfinite(fps) or fps <= 1 or fps > 240:  # same sanity clamp as engine.analyze_video
+        fps = 30.0
+    close, done = None, False
     try:
+        sw, sh = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        x0, y0, x1, y1 = _content_box(cap) or (0, 0, sw, sh)
+        scale = OUT_H / (y1 - y0)
+        left_w = int(round((x1 - x0) * scale / 2)) * 2
+        times = np.asarray(track['t'])
+        panel = _Panel(post, post['heat']['t1'] - post['heat']['t0'])
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        write, close = _writer(out_path, (left_w + PANEL_W, OUT_H), fps)
+        total = max(1, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)))
+        n = 0
         while True:
             ok, frame = cap.read()
             if not ok:
@@ -276,7 +281,11 @@ def render_analysis_video(result, video_path, out_path, progress_cb=None):
             write(np.asarray(out)[:, :, ::-1])
             if progress_cb and n % 15 == 0:
                 progress_cb(min(1.0, n / total))
+        done = True
     finally:
         cap.release()
-        close()
+        if close is not None:
+            close()
+        if not done and os.path.isfile(out_path):
+            os.remove(out_path)  # don't leave a truncated MP4 behind
     return out_path

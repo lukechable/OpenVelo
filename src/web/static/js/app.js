@@ -32,7 +32,11 @@ function parseHash() {
 }
 
 let firstRoute = true;
+let routeSeq = 0;
+// True once a newer route() has started, so async views can drop stale results
+const staleRoute = (seq) => seq !== routeSeq;
 async function route() {
+  const seq = ++routeSeq;
   const { view, id, params } = parseHash();
   const known = ["home", "fits", "new", "analyzing", "fit"];
   const name = known.includes(view) ? view : "home";
@@ -45,11 +49,12 @@ async function route() {
   $("#btn-new-fit").hidden = name === "new" || name === "analyzing";
   document.title = TITLES[name];
 
-  if (name === "home") await showHome();
-  else if (name === "fits") await showFits();
+  if (name === "home") await showHome(seq);
+  else if (name === "fits") await showFits(seq);
   else if (name === "new") showWizard(params.get("step") || (store.get("onboarded") ? "rider" : "welcome"));
   else if (name === "analyzing") watchJob(id);
-  else if (name === "fit") await showFit(id);
+  else if (name === "fit") await showFit(id, seq);
+  if (staleRoute(seq)) return;
 
   if (!firstRoute) {
     window.scrollTo({ top: 0 });
@@ -168,19 +173,22 @@ function emptyFits() {
     h("a", { class: "btn btn-primary", href: "#/new" }, icon("plus"), "Start your first fit"));
 }
 
-async function showHome() {
+async function showHome(seq) {
   const sessions = await loadSessions();
+  if (staleRoute(seq)) return;
   const box = $("#home-recent");
   box.replaceChildren(sessions.length ? h("ul", { class: "fit-list" }, sessions.slice(0, 6).map(fitListItem)) : emptyFits());
   if (!app.demo && app.config?.demo_available) {
     try { app.demo = await api("/api/sessions/demo"); } catch { /* demo optional */ }
+    if (staleRoute(seq)) return;
   }
   $("#link-demo").hidden = !app.config?.demo_available;
   startHero(app.demo);
 }
 
-async function showFits() {
+async function showFits(seq) {
   const sessions = await loadSessions();
+  if (staleRoute(seq)) return;
   const list = $("#fits-list");
   const demoItem = app.config?.demo_available
     ? h("p", { class: "t-small t-muted", style: "margin-top: var(--s-6)" }, "Looking for an example? ", h("a", { href: "#/fit/demo" }, "Open the sample fit report"), ".")
@@ -205,7 +213,8 @@ function applyIntake(ans) {
 }
 
 function buildWizard() {
-  app.wizard.profile = store.get("profile", app.config.default_profile);
+  const saved = store.get("profile", app.config.default_profile);
+  app.wizard.profile = app.config.profiles[saved] ? saved : app.config.default_profile; // stale key from an older version
   app.intake = createIntake({ config: app.config, onChange: applyIntake });
   applyIntake(app.intake.answers);
 }
@@ -238,6 +247,8 @@ function setVideoError(msg) {
   el.replaceChildren(...(msg ? [icon("triangle-alert", "icon icon-sm"), msg] : []));
 }
 
+let previewUrl = null;
+
 function setFile(file, sample = null) {
   const w = app.wizard;
   w.file = file;
@@ -245,10 +256,14 @@ function setFile(file, sample = null) {
   setVideoError("");
   $("#file-empty").hidden = !!(file || sample);
   $("#file-chosen").hidden = !(file || sample);
+  // Release the previous preview (a live recording is held in memory until revoked)
+  $("#file-media").replaceChildren();
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
   if (!file && !sample) return;
 
   const isImage = file ? file.type.startsWith("image/") : /\.(jpe?g|png|webp)$/i.test(sample);
-  const src = file ? URL.createObjectURL(file) : `/api/samples/${sample}`;
+  const src = file ? (previewUrl = URL.createObjectURL(file)) : `/api/samples/${sample}`;
   const name = file ? file.name : "Sample ride (road bike on a trainer)";
   $("#file-name").textContent = name;
   const checks = $("#file-checks");
@@ -260,19 +275,22 @@ function setFile(file, sample = null) {
 
   if (isImage) {
     media.addEventListener("load", () => {
+      if (!media.isConnected) return; // a newer file was picked
       $("#file-meta").textContent = [`${media.naturalWidth} × ${media.naturalHeight}`, size].filter(Boolean).join(" · ");
       addCheck(media.naturalWidth >= media.naturalHeight, media.naturalWidth >= media.naturalHeight ? "Landscape photo" : "Portrait photo. Landscape frames the bike better");
       addCheck(false, "A photo gives a static check only. Use a video for the full pedal-stroke analysis.");
     }, { once: true });
   } else {
     media.addEventListener("loadedmetadata", () => {
+      if (!media.isConnected) return; // a newer file was picked
       const d = media.duration;
       $("#file-meta").textContent = [isFinite(d) ? `${d.toFixed(1)} s` : null, media.videoWidth ? `${media.videoWidth} × ${media.videoHeight}` : null, size].filter(Boolean).join(" · ");
       if (isFinite(d)) addCheck(d >= 8, d >= 8 ? "Long enough for 10+ pedal strokes" : "Short clip. 20–30 s gives tighter results");
-      if (isFinite(d) && d > 60) addCheck(false, "Only the first 45 seconds are analysed");
+      if (isFinite(d) && d > 45) addCheck(false, "Only the first 45 seconds are analysed");
       if (media.videoWidth) addCheck(media.videoWidth >= media.videoHeight, media.videoWidth >= media.videoHeight ? "Landscape orientation" : "Portrait video. The bike may be cut off. Landscape works best");
     }, { once: true });
     media.addEventListener("error", () => {
+      if (!media.isConnected) return;
       $("#file-meta").textContent = size;
       addCheck(true, "This browser can't preview the file, but the studio can still analyse it");
     }, { once: true });
@@ -304,10 +322,14 @@ async function submitFit(e) {
   location.hash = "#/analyzing/upload";
   try {
     const { job_id } = await upload("/api/jobs", form, (f) => setProgress(f * 0.05, `Uploading · ${Math.round(f * 100)}%`, "upload"));
-    location.replace(`#/analyzing/${job_id}`);
     setFile(null);
+    $("#in-file").value = ""; // so picking the same file again still fires "change"
+    // Don't pull the rider back if they left during the upload; the fit still lands in My fits
+    if (parseHash().view === "analyzing") location.replace(`#/analyzing/${job_id}`);
+    else toast("Upload finished. Your fit will appear in My fits when the analysis is done.");
   } catch (err) {
-    showJobError(err.message);
+    if (parseHash().view === "analyzing") showJobError(err.message);
+    else toast(`Upload failed: ${err.message}`, { tone: "error" });
   } finally {
     btn.disabled = false;
   }
@@ -348,6 +370,7 @@ function initWizard() {
 // ======================================================================
 const STAGES = ["upload", "detect", "track", "model", "report"];
 let pollTimer = null;
+let pollSeq = 0;
 
 function setProgress(frac, msg, stage) {
   const p = Math.round(Math.max(0, Math.min(1, frac)) * 100);
@@ -370,6 +393,9 @@ function showJobError(msg) {
 
 function watchJob(id) {
   clearTimeout(pollTimer);
+  const seq = ++pollSeq;
+  // Stop if the rider left this job, or a newer watch (same job re-opened) took over
+  const stale = () => seq !== pollSeq || parseHash().view !== "analyzing" || parseHash().id !== id;
   $("#progress-logo").replaceChildren(logoAnim({ mode: "ride", size: 132 }));
   $("#progress-error").hidden = true;
   $("#progress-title").textContent = "Building your fit";
@@ -378,9 +404,10 @@ function watchJob(id) {
     return;
   }
   const tick = async () => {
-    if (parseHash().id !== id) return;
+    if (stale()) return;
     try {
       const job = await api(`/api/jobs/${id}`);
+      if (stale()) return;
       if (job.status === "error") return showJobError(job.error);
       setProgress(job.progress, job.message, job.stage === "done" ? "report" : job.stage);
       if (job.status === "done") {
@@ -389,6 +416,7 @@ function watchJob(id) {
         return;
       }
     } catch (err) {
+      if (stale()) return;
       return showJobError(err.message.includes("not found") ? "This analysis is no longer running. Start a new fit." : err.message);
     }
     pollTimer = setTimeout(tick, 400);
@@ -399,7 +427,7 @@ function watchJob(id) {
 // ======================================================================
 // Fit report
 // ======================================================================
-async function showFit(id) {
+async function showFit(id, seq) {
   let data;
   const page = $('[data-view="fit"] .page');
   page.classList.add("fit-loading");
@@ -410,12 +438,16 @@ async function showFit(id) {
   try {
     data = await api(`/api/sessions/${encodeURIComponent(id)}`);
   } catch (err) {
+    if (staleRoute(seq)) return;
+    app.player?.destroy(); // don't leave the previous fit playing under "Fit not found"
+    $(".fit-actions").hidden = true; // Delete/Compare/PDF would act on the previously viewed fit
     page.classList.remove("fit-loading");
     msg.replaceChildren(h("p", {}, "This fit couldn't be loaded."));
     $("#fit-title").textContent = "Fit not found";
     $("#fit-meta").replaceChildren(h("span", {}, err.message), h("a", { href: "#/fits" }, "Back to my fits"));
     return;
   }
+  if (staleRoute(seq)) return; // the rider moved on (another fit or view) while this loaded
   app.fit = data;
   document.title = `${data.rider?.name || "Fit report"} · ${data.profile_name} · OpenVelo`;
   renderFitHeader(data);
@@ -428,6 +460,7 @@ async function showFit(id) {
 
 function renderFitHeader(d) {
   $("#fit-title").textContent = d.rider?.name ? `${d.rider.name}'s fit` : d.id === "demo" ? "Sample fit report" : "Fit report";
+  $(".fit-actions").hidden = false;
   const q = d.quality?.grade;
   const qBadge = q ? h("span", { class: `badge ${q === "good" ? "badge-ok" : q === "fair" ? "badge-watch" : "badge-fix"}` },
     icon(q === "good" ? "circle-check" : "triangle-alert"), `${q[0].toUpperCase()}${q.slice(1)} capture`) : null;
@@ -608,6 +641,7 @@ function setupPlayer(d) {
   $$("#layer-toggles button").forEach((b) => (layers[b.dataset.layer] = b.getAttribute("aria-pressed") === "true"));
   msg.hidden = true;
   img.hidden = true;
+  img.onload = null;
   video.hidden = false;
   $("#transport").hidden = false;
   $("#layer-toggles").hidden = false;
@@ -630,7 +664,8 @@ function setupPlayer(d) {
 
   let frameMode = false;   // server-decoded frames when the browser can't play the codec
   let fmTime = 0, fmTimer = null, raf = 0, vfc = 0;
-  const duration = () => (frameMode ? track.t[track.t.length - 1] : video.duration || track.t[track.t.length - 1]);
+  // MediaRecorder WebM reports duration = Infinity, so only trust a finite, positive value
+  const duration = () => (!frameMode && isFinite(video.duration) && video.duration > 0 ? video.duration : track.t[track.t.length - 1] || 1);
   const now = () => (frameMode ? fmTime : video.currentTime);
   const scrub = $("#scrub");
 
@@ -646,8 +681,12 @@ function setupPlayer(d) {
     }
   }
   const marks = $("#scrub-marks");
-  const total = track.t[track.t.length - 1] || 1;
-  marks.replaceChildren(...bdcTimes.map((t) => h("i", { style: `left:${(t / total) * 100}%` })));
+  // Same time base as the scrubber (the video can run past the analysed 45 s)
+  const renderMarks = () => {
+    const total = duration();
+    marks.replaceChildren(...bdcTimes.filter((t) => t <= total).map((t) => h("i", { style: `left:${(t / total) * 100}%` })));
+  };
+  renderMarks();
 
   function draw() {
     const t = now();
@@ -702,7 +741,7 @@ function setupPlayer(d) {
       const rate = Number($('input[name="speed"]:checked').value);
       fmTimer = setInterval(() => seek(fmTime + 0.1 * rate >= duration() ? 0 : fmTime + 0.1 * rate), 100);
     } else {
-      video.play();
+      video.play().catch(() => {}); // interrupted by pause/teardown, or a codec error handled by onError
     }
   }
   function pause() {
@@ -716,7 +755,13 @@ function setupPlayer(d) {
   }
   const toggle = () => ((frameMode ? fmTimer : !video.paused) ? pause() : play());
 
-  const onPlay = () => { setPlaying(true); pumpVideo(); };
+  const onPlay = () => {
+    // Drop any frame callback still pending from before a pause, so loops don't pile up
+    if (vfc && video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(vfc);
+    cancelAnimationFrame(raf);
+    setPlaying(true);
+    pumpVideo();
+  };
   const onPause = () => { setPlaying(false); draw(); };
   const onError = () => {
     if (frameMode) return;
@@ -731,6 +776,7 @@ function setupPlayer(d) {
   video.addEventListener("pause", onPause);
   video.addEventListener("seeked", draw);
   video.addEventListener("loadeddata", draw);
+  video.addEventListener("loadedmetadata", renderMarks);
   video.addEventListener("error", onError);
   video.loop = true;
   video.playbackRate = Number($('input[name="speed"]:checked').value);
@@ -774,7 +820,9 @@ function setupPlayer(d) {
       video.removeEventListener("pause", onPause);
       video.removeEventListener("seeked", draw);
       video.removeEventListener("loadeddata", draw);
+      video.removeEventListener("loadedmetadata", renderMarks);
       video.removeEventListener("error", onError);
+      img.onload = null;
       video.removeAttribute("src");
       video.load();
       app.player = null;
@@ -810,11 +858,14 @@ async function rescore(profile) {
       method: "POST",
       body: JSON.stringify({ profile, flexibility: d.rider?.flexibility || "average", pains: d.rider?.pains || [] }),
     });
-    app.fit = { ...d, ...next };
+    // Drop the result if the rider opened another fit or picked another style meanwhile
+    if (app.fit?.id !== d.id || $("#fit-profile").value !== profile) return;
+    app.fit = { ...app.fit, ...next };
     renderSide(app.fit);
     renderChart();
     toast(`Scored against ${app.config.profiles[profile]?.short || next.profile_name}.`);
   } catch (err) {
+    if (app.fit?.id === d.id && $("#fit-profile").value === profile) $("#fit-profile").value = app.fit.profile;
     toast(`Unable to re-score: ${err.message}`, { tone: "error" });
   }
 }
@@ -858,7 +909,15 @@ async function openCompare() {
   }
   sel.replaceChildren(...sessions.map((s) => h("option", { value: s.id }, s.id === "demo" ? "Sample fit" : `${dateFmt(s.created)} · ${app.config.profiles[s.profile]?.short || s.profile_name} · score ${s.score ?? "–"}`)));
   const draw = async () => {
-    const other = await api(`/api/sessions/${sel.value}`);
+    const id = sel.value;
+    let other;
+    try {
+      other = await api(`/api/sessions/${encodeURIComponent(id)}`);
+    } catch (err) {
+      toast(`Unable to load that fit: ${err.message}`, { tone: "error" });
+      return false;
+    }
+    if (sel.value !== id) return false; // a newer choice is loading
     const rows = Object.entries(app.config.metrics).map(([k, meta]) => {
       const a = d.metrics[k], b = other.metrics[k];
       if (!a || !b) return null;
@@ -881,7 +940,7 @@ async function openCompare() {
       h("tbody", {}, h("tr", {}, h("th", { scope: "row" }, "Fit score"), h("td", {}, other.score ?? "–"), h("td", {}, d.score ?? "–"), h("td", {}, d.score != null && other.score != null ? `${d.score - other.score > 0 ? "+" : ""}${d.score - other.score}` : "–")), rows)));
   };
   sel.onchange = draw;
-  await draw();
+  if ((await draw()) === false) return;
   $("#dlg-compare").showModal();
 }
 
@@ -917,6 +976,7 @@ function openSettings() {
   };
   $$("#engine-choices input").forEach((r) => r.addEventListener("change", hint));
   hint();
+  dlg.returnValue = ""; // else Esc after an earlier save would count as "save"
   dlg.showModal();
 }
 
@@ -944,9 +1004,13 @@ function initShortcuts() {
     if (e.target.closest("input, select, textarea, [contenteditable]") || $("dialog[open]")) return;
     const view = parseHash().view;
     if (e.key === "?") { e.preventDefault(); $("#dlg-shortcuts").showModal(); return; }
-    if (e.key === "n" || e.key === "N") { location.hash = "#/new"; return; }
+    if (e.key === "n" || e.key === "N") {
+      // Not mid-wizard or mid-analysis (the New fit button is hidden there too)
+      if (view !== "new" && view !== "analyzing") location.hash = "#/new";
+      return;
+    }
     if (view !== "fit" || !app.player) return;
-    if (e.key === " " && !e.target.closest("button, a")) { e.preventDefault(); app.player.toggle?.(); }
+    if (e.key === " " && !e.target.closest("button, a, summary")) { e.preventDefault(); app.player.toggle?.(); }
     else if (e.key === "ArrowLeft") { e.preventDefault(); app.player.step?.(e.shiftKey ? -1 : -1 / 30); }
     else if (e.key === "ArrowRight") { e.preventDefault(); app.player.step?.(e.shiftKey ? 1 : 1 / 30); }
     else if (e.key === "b" || e.key === "B") app.player.nextBdc?.();
@@ -994,6 +1058,8 @@ async function boot() {
   $("#btn-compare").addEventListener("click", openCompare);
   $$('#chart-joint input').forEach((r) => r.addEventListener("change", renderChart));
   window.addEventListener("hashchange", route);
+  // The skip link's "#main" would otherwise be read as a route and bounce to home
+  $(".skip-link").addEventListener("click", (e) => { e.preventDefault(); $("#main").focus(); });
   endSplash();
   let lastW = 0;
   new ResizeObserver(([e]) => {

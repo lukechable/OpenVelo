@@ -199,3 +199,158 @@ def test_analysis_video_panel_draws_progressively():
     assert early.shape == (video_export.OUT_H, video_export.PANEL_W, 3)
     assert (late != panel.base).sum() > (early != panel.base).sum()
     assert any('Stroke' in t[1] for t in texts)
+
+
+def test_trunk_falls_back_to_far_side_when_near_is_low_confidence():
+    # MediaPipe/RTMPose always report every landmark, so "missing" means low confidence
+    frames = [{'left_hip': (900.0, 900.0, 0.05), 'right_hip': (100.0, 200.0, 0.9),
+               'left_shoulder': (300.0, 50.0, 0.9), 'right_shoulder': (320.0, 60.0, 0.9)}] * 5
+    tracks, conf, _ = kin.near_side_tracks(frames, 'left')
+    assert np.allclose(tracks['hip'], [100.0, 200.0]) and conf['hip'][0] >= kin.CONF_MIN
+    assert np.allclose(tracks['shoulder'], [300.0, 50.0])
+
+
+def test_smooth_phase_short_series_does_not_crash():
+    th = (np.arange(12) * 30.0) % 360
+    assert np.allclose(kin.smooth_phase(th, fps=60.0), th)
+
+
+# --------------------------------------------------------------------------- #
+# Regression tests: engine / report / pose_backends robustness
+# --------------------------------------------------------------------------- #
+def _iorobust_portrait_jpgs(tmp_path, keys, size=(72, 128)):
+    import cv2
+    paths = {}
+    for k in keys:
+        p = str(tmp_path / f"{k}.jpg")
+        cv2.imwrite(p, np.full((size[1], size[0], 3), 128, np.uint8))
+        paths[k] = p
+    return paths
+
+
+def test_iorobust_pdf_portrait_snapshots_stay_on_page(tmp_path, monkeypatch):
+    # Portrait (9:16) phone clips: the third key frame used to be drawn below the page edge
+    from fpdf import FPDF
+    placed = []
+    orig = FPDF.image
+
+    def spy(self, *a, **kw):
+        info = orig(self, *a, **kw)
+        top = kw.get('y') if kw.get('y') is not None else self.get_y() - info.rendered_height
+        placed.append((top + info.rendered_height, self.page_break_trigger))
+        return info
+    monkeypatch.setattr(FPDF, 'image', spy)
+    base = {'mode': 'video', 'profile': 'road_endurance', 'score': 85, 'metrics': {'knee_ext': 146.0},
+            'statuses': {'knee_ext': 'ok'}, 'recommendations': [], 'warnings': []}
+    report.generate_fit_report(dict(base), _iorobust_portrait_jpgs(tmp_path, ('bdc', 'tdc', 'front')))
+    report.generate_fit_report(dict(base, mode='image'), _iorobust_portrait_jpgs(tmp_path, ('photo',)))
+    assert len(placed) == 4
+    assert all(bottom <= limit + 0.5 for bottom, limit in placed)
+
+
+def test_iorobust_pdf_unicode_rider_name():
+    base = {'mode': 'video', 'profile': 'road_endurance', 'score': 85, 'metrics': {'knee_ext': 146.0},
+            'statuses': {'knee_ext': 'ok'}, 'recommendations': [{'title': 'T ✓', 'detail': '中文 →'}],
+            'warnings': []}
+    for name in ('Zoë 😀', '山田太郎', 'a\nb\x00'):
+        assert report.generate_fit_report(dict(base), {}, rider_name=name, coach_text='## 🚴 ✓').startswith(b'%PDF')
+
+
+def test_iorobust_rtmpose_tracker_gets_model_mode(monkeypatch):
+    # rtmlib <= 0.0.15 PoseTracker passes its own default mode to the solution, overriding the partial
+    import types
+    seen = {}
+
+    class FakeTracker:
+        def __init__(self, solution, mode='balanced', **kw):
+            seen['mode'] = solution(mode=mode).mode
+
+    class FakeBody:
+        def __init__(self, mode='balanced', **kw):
+            self.mode = mode
+    monkeypatch.setitem(sys.modules, 'rtmlib', types.SimpleNamespace(BodyWithFeet=FakeBody, PoseTracker=FakeTracker))
+    pb.RTMPoseBackend('video', 'x')
+    assert seen['mode'] == 'performance'
+
+
+def _iorobust_pose(t, w=320, h=240):
+    """Synthetic side-on pedalling rider (facing right) at time t."""
+    def knee_for(hip, ank, thigh=75.0, shank=70.0):
+        d = np.linalg.norm(ank - hip)
+        a = (thigh ** 2 - shank ** 2 + d ** 2) / (2 * d)
+        hh = np.sqrt(max(thigh ** 2 - a ** 2, 0))
+        u = (ank - hip) / d
+        return hip + a * u + hh * np.array([u[1], -u[0]]) * -1
+    hip, c, r = np.array([150.0, 100.0]), np.array([160.0, 165.0]), 25.0
+    out = {}
+    for side, ph in (('right', 0.0), ('left', np.pi)):
+        phi = 2 * np.pi * 1.5 * t + ph
+        ank = c + r * np.array([np.sin(phi), -np.cos(phi)])
+        kn = knee_for(hip, ank)
+        z = -0.2 if side == 'right' else 0.2
+        pts = {'hip': hip, 'knee': kn, 'ankle': ank, 'heel': ank + [-12, 4], 'toe': ank + [22, 6],
+               'shoulder': np.array([230.0, 60.0]), 'elbow': np.array([255.0, 95.0]),
+               'wrist': np.array([280.0, 110.0]), 'ear': np.array([250.0, 40.0])}
+        for k, v in pts.items():
+            out[f'{side}_{k}'] = (float(v[0]), float(v[1]), 0.95, z)
+    out['nose'] = (262.0, 42.0, 0.95, 0.0)
+    return out
+
+
+class _IorobustDetector:
+    def __init__(self, fail_at=None):
+        self.last_mask, self.closed, self.n, self.fail_at = None, False, 0, fail_at
+
+    def process(self, frame, ts_ms=0):
+        self.n += 1
+        if self.fail_at is not None and self.n >= self.fail_at:
+            raise RuntimeError("boom")
+        self.last_mask = np.ones(frame.shape[:2], np.float32)
+        return _iorobust_pose(ts_ms / 1000.0)
+
+    def close(self):
+        self.closed = True
+
+
+def _iorobust_video(tmp_path, n=90, size=(320, 240)):
+    import cv2
+    p = str(tmp_path / 'clip.avi')
+    vw = cv2.VideoWriter(p, cv2.VideoWriter_fourcc(*'MJPG'), 30.0, size)
+    for _ in range(n):
+        vw.write(np.full((size[1], size[0], 3), 90, np.uint8))
+    vw.release()
+    return p
+
+
+def test_iorobust_video_back_track_is_strict_json(tmp_path, monkeypatch):
+    # Back contours may have NaN interior stations; they must not leak into the JSON track
+    import json
+    from src import engine
+    det = _IorobustDetector()
+    monkeypatch.setattr(pb, 'make_backend', lambda name, mode='video': det)
+
+    def fake_back(mask, raw, facing):
+        hip, sh = np.array(raw['right_hip'][:2]), np.array(raw['right_shoulder'][:2])
+        contour = hip + posture.STATIONS[:, None] * (sh - hip) + np.array([0.0, -8.0])
+        contour[4] = np.nan   # an even station, kept by the track decimation
+        off = np.full(len(contour), 0.05)
+        off[4] = np.nan
+        return contour, off
+    monkeypatch.setattr(engine, '_back_profile', fake_back)
+    res = engine.analyze_video(_iorobust_video(tmp_path), backend='mediapipe')
+    assert det.closed
+    back = res['track'].get('back')
+    assert back and any(b for b in back)
+    json.dumps(back, allow_nan=False)
+
+
+def test_iorobust_video_detector_closed_on_error(tmp_path, monkeypatch):
+    from src import engine
+    det = _IorobustDetector(fail_at=5)
+    monkeypatch.setattr(pb, 'make_backend', lambda name, mode='video': det)
+    try:
+        engine.analyze_video(_iorobust_video(tmp_path, n=20), backend='mediapipe')
+        raised = False
+    except RuntimeError:
+        raised = True
+    assert raised and det.closed

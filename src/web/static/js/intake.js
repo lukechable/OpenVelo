@@ -9,9 +9,10 @@ const PROFILE_WORDS = [
   ["road_race", /\b(race|racing|crits?|criterium|competitive|aggressive|fast group|road race)\b/i],
   ["road_endurance", /\b(endurance|sportive|gran fondo|fondo|commut\w*|comfort|leisure|long rides?|touring|road|fitness)\b/i],
 ];
+// "limited" first: "not very flexible" / "can't reach the floor" must not match "flexible"
 const FLEX_WORDS = [
-  ["flexible", /\b(palms?|floor|very flexible|flexible|yoga|bendy)\b/i],
   ["limited", /\b(limited|stiff|tight|not (very )?flexible|can'?t|cannot|shins?|knees?|above)\b/i],
+  ["flexible", /\b(palms?|floor|very flexible|flexible|yoga|bendy)\b/i],
   ["average", /\b(toes?|fingertips?|average|normal|ok(ay)?|medium|so-?so)\b/i],
 ];
 const PAIN_WORDS = [
@@ -170,6 +171,14 @@ export function createIntake({ config, onChange }) {
 
   let answers = {};
   try { answers = JSON.parse(store.get("intake", "{}")) || {}; } catch { answers = {}; }
+  // Stored answers may be corrupt or from an older version: keep only values this config knows
+  if (typeof answers !== "object" || Array.isArray(answers)) answers = {};
+  if ("profile" in answers && !config.profiles[answers.profile]) delete answers.profile;
+  if ("flexibility" in answers && !config.flexibility[answers.flexibility]) delete answers.flexibility;
+  if ("pains" in answers) {
+    if (Array.isArray(answers.pains)) answers.pains = answers.pains.filter((k) => k in config.pains);
+    else delete answers.pains;
+  }
   let current = null;   // index of the question being asked
   let editing = false;  // re-asking one question from the summary
   let picked = new Set();
@@ -317,6 +326,7 @@ export function createIntake({ config, onChange }) {
       ask(first === -1 ? 0 : first);
     },
     restart() {
+      if (busy) return; // mid-reply: restarting now would fork two conversations
       answers = {};
       save();
       log.replaceChildren();
