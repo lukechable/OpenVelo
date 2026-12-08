@@ -546,12 +546,17 @@
                   <output class="num t-secondary" id="sim-value" for="sim-range">0 mm</output>
                 </div>
                 <input type="range" id="sim-range" min="-20" max="20" step="1" value="0">
-                <div class="simulator-out">
+                <div class="simulator-out kv-5">
                   <div class="readout"><div class="readout-label">Knee at bottom</div><div class="readout-value" id="sim-knee">–</div></div>
                   <div class="readout"><div class="readout-label">Target</div><div class="readout-value" id="sim-target">–</div></div>
+                  <div class="readout" id="sim-abs-wrap" hidden><div class="readout-label">Saddle height</div><div class="readout-value" id="sim-abs">–</div></div>
                 </div>
                 <p class="t-caption" style="margin-top: var(--s-2)">Law-of-cosines estimate from your measured thigh and shank. Move in 3–5 mm steps.</p>
               </div>
+            </div>
+            <div class="card bike-card" id="bike-card" hidden>
+              <div class="card-head"><h2 class="t-h3"><svg class="icon"><use href="#i-bike"/></svg>Your bike &amp; saddle height</h2></div>
+              <div data-bike-body></div>
             </div>
             <div class="card">
               <div class="card-head"><h2 class="t-h3"><svg class="icon"><use href="#i-ruler"/></svg>Measurements</h2><span class="t-caption">95% range</span></div>

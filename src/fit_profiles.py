@@ -124,6 +124,7 @@ PAINS = {
     "knee_front": "Front of knee",
     "knee_back": "Back of knee",
     "lower_back": "Lower back",
+    "hip": "Front of hip",
     "neck_shoulders": "Neck & shoulders",
     "hands": "Hands or wrists",
     "saddle": "Saddle discomfort",
@@ -192,6 +193,25 @@ def _mid(rng):
     return (rng[0] + rng[1]) / 2.0
 
 
+def saddle_step_mm(knee_ext, knee_range, geo_mm=None):
+    """
+    Signed saddle change (mm, + = raise) the plan recommends for this knee extension, or 0 in range.
+
+    Uses the geometric estimate when available, else ~2.5 mm per degree, clamped to 2-15 mm so a
+    single change stays small. The plan text, absolute target and simulator all read this value.
+    """
+    if not knee_ext or knee_ext <= 0:
+        return None
+    lo, hi = knee_range
+    if lo <= knee_ext <= hi:
+        return 0.0
+    if knee_ext < lo:
+        mm = abs(geo_mm) if geo_mm else (_mid(knee_range) - knee_ext) * MM_PER_KNEE_DEGREE
+        return min(max(mm, 2), MAX_SINGLE_SADDLE_CHANGE_MM)
+    mm = abs(geo_mm) if geo_mm else (knee_ext - _mid(knee_range)) * MM_PER_KNEE_DEGREE
+    return -min(max(mm, 2), MAX_SINGLE_SADDLE_CHANGE_MM)
+
+
 def build_recommendations(metrics, profile_key, extra=None, ranges=None):
     """
     metrics: dict with keys from METRICS (degrees). Missing / 0 values are skipped.
@@ -213,8 +233,7 @@ def build_recommendations(metrics, profile_key, extra=None, ranges=None):
         lo, hi = ranges["knee_ext"]
         geo = extra.get("saddle_adj_mm")
         if ke < lo:
-            mm = abs(geo) if geo else (_mid(ranges["knee_ext"]) - ke) * MM_PER_KNEE_DEGREE
-            mm = min(max(mm, 2), MAX_SINGLE_SADDLE_CHANGE_MM)
+            mm = abs(saddle_step_mm(ke, ranges["knee_ext"], geo))
             recs.append({
                 "priority": 1, "metric": "knee_ext",
                 "title": f"Raise your saddle ~{mm:.0f} mm",
@@ -223,8 +242,7 @@ def build_recommendations(metrics, profile_key, extra=None, ranges=None):
                           "Raise it in 3–5 mm steps and re-test.",
             })
         elif ke > hi:
-            mm = abs(geo) if geo else (ke - _mid(ranges["knee_ext"])) * MM_PER_KNEE_DEGREE
-            mm = min(max(mm, 2), MAX_SINGLE_SADDLE_CHANGE_MM)
+            mm = abs(saddle_step_mm(ke, ranges["knee_ext"], geo))
             recs.append({
                 "priority": 1, "metric": "knee_ext",
                 "title": f"Lower your saddle ~{mm:.0f} mm",

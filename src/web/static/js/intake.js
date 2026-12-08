@@ -22,6 +22,7 @@ const PAIN_WORDS = [
   ["knee_back", /\b(back|rear) of (my |the )?knees?\b|\bbehind (my |the )?knees?\b|\bknee\w* \w+ behind\b|\bhamstring/i],
   ["knee_front", /\b(front of (my |the )?knees?|kneecaps?|patella|knees?)\b/i],
   ["lower_back", /\b(lower back|back pain|back|lumbar|spine)\b/i],
+  ["hip", /\b(hips?|hip flexors?|psoas)\b/i],
   ["neck_shoulders", /\b(neck|shoulders?|traps?)\b/i],
   ["hands", /\b(hands?|wrists?|fingers?|palms?|numb hands?)\b/i],
   ["saddle", /\b(saddle|seat|sit ?bones?|groin|perine\w*|butt|bum|numb(ness)? down)\b/i],
@@ -29,7 +30,11 @@ const PAIN_WORDS = [
 const NONE_WORDS = /^(no|none|nothing|nope|nah|fine|all good|no pain|nothing hurts|i'?m fine)\b/i;
 const SKIP_WORDS = /^(skip|pass|rather not|prefer not|n\/?a|-)$/i;
 
-const fmtList = (items) => new Intl.ListFormat(undefined, { style: "long", type: "conjunction" }).format(items);
+const LABELS = {
+  name: "Name", profile: "Riding", height: "Height", flexibility: "Flexibility", pains: "Discomfort", crank: "Cranks",
+  inseam: "Inseam", saddle_height: "Saddle height", bike_extra: "Bike",
+};
+const fmtList =(items) => new Intl.ListFormat(undefined, { style: "long", type: "conjunction" }).format(items);
 
 function parseHeight(text) {
   const t = text.toLowerCase().replace(/[″"]/g, "in").replace(/[′’]/g, "'");
@@ -45,6 +50,51 @@ function parseHeight(text) {
   return null;
 }
 
+/**
+ * A length in mm from free text: "84 cm", "33 in", "33\"", "745 mm", "0.84 m" or a bare number.
+ * Bare numbers are read in the unit that fits `guess` (a function of the number), e.g. cm for an inseam.
+ */
+export function parseLengthMm(text, guess) {
+  const t = text.toLowerCase().replace(/[″"]/g, " in").replace(/,(\d)/g, ".$1");
+  const m = t.match(/(-?\d+(?:\.\d+)?)\s*(mm|millimet\w*|cm|centimet\w*|m\b|met\w*|in\b|inch\w*)?/);
+  if (!m) return null;
+  const v = Number(m[1]);
+  const unit = (m[2] || guess(v) || "mm").replace(/^millimet\w*/, "mm").replace(/^centimet\w*/, "cm").replace(/^met\w*/, "m").replace(/^inch\w*/, "in");
+  return { mm: v * { mm: 1, cm: 10, m: 1000, in: 25.4 }[unit], unit };
+}
+
+const EXTRA_FIELDS = [
+  ["saddle_setback_mm", /\b(set ?back|behind)\b/, "setback", -80, 150],
+  ["bar_drop_mm", /\b(drop)\b/, "bar drop", -150, 250],
+  ["stem_mm", /\b(stem)\b/, "stem", 30, 160],
+  ["reach_mm", /\b(reach)\b/, "reach", 300, 800],
+];
+
+/** "setback 60, drop 80, stem 100" -> { saddle_setback_mm: 60, ... } or { error }. */
+export function parseBikeExtras(text) {
+  const out = {};
+  // Split before each keyword so every number belongs to the keyword in front of it
+  const parts = text.toLowerCase().split(/(?=\b(?:set ?back|behind|drop|stem|reach)\b)/);
+  for (const part of parts) {
+    const field = EXTRA_FIELDS.find(([, re]) => re.test(part));
+    if (!field) continue;
+    const rest = part.replace(field[1], "");
+    const len = parseLengthMm(rest, (v) => (Math.abs(v) < 20 ? "cm" : "mm"));
+    if (!len) continue;
+    const v = Math.round(len.mm);
+    if (v < field[3] || v > field[4]) return { error: `A ${field[2]} of ${v} mm looks off. It should be between ${field[3]} and ${field[4]} mm.` };
+    out[field[0]] = v;
+  }
+  if (!Object.keys(out).length) return { error: "Label each number so I know what it is, like \"setback 60, drop 80, stem 100\". Or tap Skip." };
+  return { value: out };
+}
+
+const EXTRA_NAMES = { saddle_setback_mm: "setback", bar_drop_mm: "bar drop", stem_mm: "stem", reach_mm: "reach" };
+const showExtras = (v) => {
+  const items = Object.entries(v || {}).filter(([, x]) => Number.isFinite(x)).map(([k, x]) => `${EXTRA_NAMES[k]} ${x} mm`);
+  return items.length ? items.join(", ").replace(/^./, (c) => c.toUpperCase()) : "Not given";
+};
+
 function matchFirst(table, text) {
   for (const [key, re] of table) if (re.test(text)) return key;
   return null;
@@ -55,7 +105,7 @@ function buildQuestions(cfg) {
   return [
     {
       id: "name",
-      ask: () => "Hi, I'm the OpenVelo fit assistant. Six quick questions and we'll set targets that suit you. First, what should I call you?",
+      ask: () => "Hi, I'm the OpenVelo fit assistant. A few quick questions and we'll set targets that suit you. First, what should I call you?",
       chips: () => [{ label: "Skip", value: "" }],
       placeholder: "Your first name",
       parse(text) {
@@ -142,7 +192,7 @@ function buildQuestions(cfg) {
     },
     {
       id: "crank",
-      ask: () => "Last one. What crank length do you run? It's stamped on the inside of the crank arm.",
+      ask: () => "What crank length do you run? It's stamped on the inside of the crank arm.",
       chips: () => [
         { label: "165 mm", value: 165 }, { label: "170 mm", value: 170 }, { label: "172.5 mm", value: 172.5 },
         { label: "175 mm", value: 175 }, { label: "Not sure", value: "unsure" },
@@ -157,6 +207,53 @@ function buildQuestions(cfg) {
         return { value: v, reply: `${v} mm, got it.` };
       },
       show: (v) => `${v ?? 172.5} mm`,
+    },
+    {
+      id: "inseam",
+      ask: () => "Optional: what's your inseam? Stand barefoot against a wall, press a book up firmly between your legs, and measure from the floor to the top of the book.",
+      chips: () => [{ label: "Skip", value: "" }, { label: "I'll measure later", value: "" }],
+      placeholder: "84 cm or 33 in",
+      parse(text, chip) {
+        if (chip === "" || SKIP_WORDS.test(text.trim()) || /later|not sure|don'?t know/i.test(text)) {
+          return { value: null, reply: "No problem. You can add it on your fit report later." };
+        }
+        const len = parseLengthMm(text, (v) => (v < 50 ? "in" : v > 200 ? "mm" : "cm"));
+        const cm = len ? Math.round(len.mm) / 10 : null;
+        if (!cm || cm < 55 || cm > 110) return { error: "That doesn't look like an inseam I can use. Try something like 84 cm or 33 in, or tap Skip." };
+        return { value: cm, reply: `${cm} cm. I'll use it to scale the video and cross-check your saddle height against the inseam formulas.` };
+      },
+      show: (v) => (v ? `${v} cm` : "Not given"),
+    },
+    {
+      id: "saddle_height",
+      ask: () => "Optional: how high is your saddle now? Measure from the centre of the bottom bracket to the top of the saddle, along the seat tube.",
+      chips: () => [{ label: "Skip", value: "" }, { label: "I'll measure later", value: "" }],
+      placeholder: "735 mm or 73.5 cm",
+      parse(text, chip) {
+        if (chip === "" || SKIP_WORDS.test(text.trim()) || /later|not sure|don'?t know/i.test(text)) {
+          return { value: null, reply: "OK. Your plan will give saddle changes in millimetres up or down instead of an exact height." };
+        }
+        const len = parseLengthMm(text, (v) => (v < 45 ? "in" : v < 120 ? "cm" : "mm"));
+        const v = len ? Math.round(len.mm) : null;
+        if (!v || v < 450 || v > 1000) return { error: "Saddle heights are usually 450 to 1000 mm from the bottom bracket. Try something like 735 mm, or tap Skip." };
+        return { value: v, reply: `${v} mm. Your plan will give you an exact target height.` };
+      },
+      show: (v) => (v ? `${v} mm` : "Not given"),
+    },
+    {
+      id: "bike_extra",
+      ask: () => "Last one, also optional: any other bike measurements? Saddle setback (nose behind the bottom bracket), bar drop (saddle top to bar top), stem length or reach. Type them like \"setback 60, drop 80, stem 100\".",
+      chips: () => [{ label: "Skip", value: "" }],
+      placeholder: "setback 60, drop 80, stem 100",
+      parse(text, chip) {
+        if (chip === "" || SKIP_WORDS.test(text.trim()) || NONE_WORDS.test(text.trim())) {
+          return { value: {}, reply: "No problem. You can add these on your fit report any time." };
+        }
+        const res = parseBikeExtras(text);
+        if (res.error) return res;
+        return { value: res.value, reply: `Got it: ${showExtras(res.value).toLowerCase()}.` };
+      },
+      show: showExtras,
     },
   ];
 }
@@ -182,6 +279,10 @@ export function createIntake({ config, onChange }) {
     if (Array.isArray(answers.pains)) answers.pains = answers.pains.filter((k) => k in config.pains);
     else delete answers.pains;
   }
+  for (const k of ["inseam", "saddle_height"]) {
+    if (k in answers && answers[k] !== null && !Number.isFinite(answers[k])) delete answers[k];
+  }
+  if ("bike_extra" in answers && (typeof answers.bike_extra !== "object" || Array.isArray(answers.bike_extra) || answers.bike_extra === null)) delete answers.bike_extra;
   let current = null;   // index of the question being asked
   let editing = false;  // re-asking one question from the summary
   let picked = new Set();
@@ -287,9 +388,9 @@ export function createIntake({ config, onChange }) {
   function summaryCard() {
     return h("dl", { class: "intake-summary" }, Q.map((q, i) =>
       h("div", { class: "intake-row" },
-        h("dt", {}, { name: "Name", profile: "Riding", height: "Height", flexibility: "Flexibility", pains: "Discomfort", crank: "Cranks" }[q.id]),
+        h("dt", {}, LABELS[q.id]),
         h("dd", {}, q.show(answers[q.id])),
-        h("button", { type: "button", class: "link-btn intake-edit", "aria-label": `Change ${q.id === "pains" ? "discomfort" : q.id}`, onclick: () => { if (!busy) { editing = true; ask(i); } } }, "Change"))));
+        h("button", { type: "button", class: "link-btn intake-edit", "aria-label": `Change ${LABELS[q.id].toLowerCase()}`, onclick: () => { if (!busy) { editing = true; ask(i); } } }, "Change"))));
   }
 
   async function summary() {
@@ -341,9 +442,15 @@ export function createIntake({ config, onChange }) {
     },
     /** Fill sensible defaults for anything unanswered (Continue at any time). */
     finalize() {
-      answers = { name: "", profile: config.default_profile, height: null, flexibility: "average", pains: [], crank: 172.5, ...answers };
+      answers = { name: "", profile: config.default_profile, height: null, flexibility: "average", pains: [], crank: 172.5, inseam: null, saddle_height: null, bike_extra: {}, ...answers };
       save();
       return answers;
+    },
+    /** Drop one answer so it's asked again next time (e.g. saddle height after a fit). */
+    forget(id) {
+      if (!(id in answers)) return;
+      delete answers[id];
+      save();
     },
     get answers() { return answers; },
   };

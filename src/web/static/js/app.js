@@ -11,6 +11,7 @@ import { logoAnim, loaderBlock } from "./logo.js";
 import { createIntake } from "./intake.js";
 import { renderExtended } from "./extended.js";
 import { isFront, renderChecks, renderFindings, renderSummary, frontReadouts, renderKneeTrace, compareRows } from "./front.js";
+import { renderBikeCard } from "./bikefit.js";
 
 const app = {
   config: null,
@@ -213,6 +214,10 @@ function applyIntake(ans) {
   if ("height" in ans) store.set("height", ans.height ? String(ans.height) : "");
   if (ans.crank) store.set("crank", String(ans.crank));
   if ("name" in ans) store.set("name", ans.name || "");
+  // Optional rider & bike measurements (sent with the job)
+  if ("inseam" in ans) store.set("inseam", ans.inseam ? String(ans.inseam) : "");
+  if ("saddle_height" in ans) store.set("saddle_height", ans.saddle_height ? String(ans.saddle_height) : "");
+  if ("bike_extra" in ans) store.set("bike_extra", JSON.stringify(ans.bike_extra || {}));
 }
 
 function buildWizard() {
@@ -328,6 +333,15 @@ async function submitFit(e) {
   if (height) form.append("rider_height", height);
   form.append("rider_name", store.get("name", ""));
   form.append("view", w.view === "front" ? "front" : "side");
+  const inseam = store.get("inseam", "");
+  if (inseam) form.append("inseam", inseam);
+  const saddle = store.get("saddle_height", "");
+  if (saddle) form.append("saddle_height_mm", saddle);
+  let extra = {};
+  try { extra = JSON.parse(store.get("bike_extra", "{}")) || {}; } catch { extra = {}; }
+  for (const k of ["saddle_setback_mm", "bar_drop_mm", "stem_mm", "reach_mm"]) {
+    if (Number.isFinite(extra[k])) form.append(k, String(extra[k]));
+  }
 
   const btn = $("#btn-analyze");
   btn.disabled = true;
@@ -337,6 +351,9 @@ async function submitFit(e) {
     const { job_id } = await upload("/api/jobs", form, (f) => setProgress(f * 0.05, `Uploading · ${Math.round(f * 100)}%`, "upload"));
     setFile(null);
     $("#in-file").value = ""; // so picking the same file again still fires "change"
+    // Riders usually move the saddle before the next fit, so ask for its height again then
+    store.set("saddle_height", "");
+    app.intake.forget("saddle_height");
     // Don't pull the rider back if they left during the upload; the fit still lands in My fits
     if (parseHash().view === "analyzing") location.replace(`#/analyzing/${job_id}`);
     else toast("Upload finished. Your fit will appear in My fits when the analysis is done.");
@@ -377,6 +394,9 @@ function initWizard() {
     store.set("name", "");
     store.set("height", "");
     store.set("crank", "172.5");
+    store.set("inseam", "");
+    store.set("saddle_height", "");
+    store.set("bike_extra", "{}");
     app.wizard.flexibility = "average";
   });
   const input = $("#in-file");
@@ -550,6 +570,7 @@ function renderFrontSide(d) {
   renderFindings($("#plan"), d);
   $("#simulator").hidden = true;
   renderExtended($("#extended-card"), d); // hides the side-view-only card
+  $("#bike-card").hidden = true; // saddle/crank checks are side-view only
   renderChecks($("#metrics"), d);
   const fr = d.frontal || {};
   const kv = (label, value) => h("div", { class: "readout" }, h("div", { class: "readout-label" }, label), h("div", { class: "readout-value" }, value));
@@ -600,6 +621,7 @@ function renderSide(d) {
     $("#plan").append(h("p", { class: "t-caption", style: "margin-top: var(--s-3)" }, `Targets personalised: ${d.range_notes.join(" ")}`));
   }
   setupSimulator(d);
+  renderBikeCard($("#bike-card"), d, { onSave: saveMeasurements, editable: d.id !== "demo" });
 
   // Metrics
   $("#metrics").replaceChildren(...Object.entries(app.config.metrics).map(([k, meta]) => metricRow(d, k, meta)).filter(Boolean));
@@ -688,8 +710,13 @@ function setupSimulator(d) {
     $("#sim-knee").textContent = deg(k);
     $("#sim-knee").style.color = k >= lo && k <= hi ? "var(--color-ok)" : "";
     $("#sim-target").textContent = `${lo}–${hi}°`;
+    if (cur != null) $("#sim-abs").textContent = mm(cur + dmm);
   };
-  range.value = String(Math.round(Math.max(-20, Math.min(20, b.saddle_adj_mm || 0))));
+  const cur = d.bike_fit?.inputs?.saddle_height_mm ?? null;
+  $("#sim-abs-wrap").hidden = cur == null;
+  // Start at the plan's recommended step (the same value as the plan text and the target height)
+  const step = d.bike_fit?.video?.step_mm ?? b.saddle_adj_mm ?? 0;
+  range.value = String(Math.round(Math.max(-20, Math.min(20, step))));
   range.oninput = update;
   update();
 }
@@ -1011,6 +1038,24 @@ async function rescore(profile) {
   } catch (err) {
     if (app.fit?.id === d.id && $("#fit-profile").value === profile) $("#fit-profile").value = app.fit.profile;
     toast(`Unable to re-score: ${err.message}`, { tone: "error" });
+  }
+}
+
+/** Save rider/bike measurements edited on the fit page, then refresh the plan. */
+async function saveMeasurements(values) {
+  const d = app.fit;
+  try {
+    const next = await api(`/api/sessions/${d.id}/rescore`, {
+      method: "POST",
+      body: JSON.stringify({ profile: d.profile, flexibility: d.rider?.flexibility || "average", pains: d.rider?.pains || [], ...values }),
+    });
+    if (app.fit?.id !== d.id) return;
+    app.fit = { ...app.fit, ...next };
+    renderSide(app.fit);
+    renderChart();
+    toast("Measurements saved. Your plan is updated.", { tone: "success" });
+  } catch (err) {
+    toast(`Couldn't save the measurements: ${err.message}`, { tone: "error" });
   }
 }
 

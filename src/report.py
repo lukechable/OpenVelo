@@ -63,6 +63,83 @@ class BikeFitPDF(FPDF):
         self.ln(2)
 
 
+def _bike_section(pdf, bf):
+    """'Your bike & saddle height' section: absolute targets, inseam formulas, crank length."""
+    if not bf:
+        return
+    inp = bf.get('inputs') or {}
+    crank = bf.get('crank') or {}
+    has_inputs = any(inp.get(k) is not None for k in ('inseam_cm', 'saddle_height_mm', 'saddle_setback_mm',
+                                                      'bar_drop_mm', 'stem_mm', 'reach_mm'))
+    if not has_inputs and crank.get('status') != 'consider':
+        return
+    pdf.section('Your bike & saddle height')
+    labels = [('inseam_cm', 'Inseam', 'cm'), ('saddle_height_mm', 'Saddle height', 'mm'),
+              ('saddle_setback_mm', 'Setback', 'mm'), ('bar_drop_mm', 'Bar drop', 'mm'),
+              ('stem_mm', 'Stem', 'mm'), ('reach_mm', 'Reach', 'mm'), ('crank_mm', 'Cranks', 'mm')]
+    parts = [f"{name} {inp[k]:g} {unit}" for k, name, unit in labels if inp.get(k) is not None]
+    pdf.set_font('Helvetica', '', 9)
+    pdf.set_text_color(90, 90, 90)
+    pdf.multi_cell(0, 5, _latin('   |   '.join(parts)), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
+    if bf.get('target_saddle_mm') is not None:
+        pdf.set_font('Helvetica', 'B', 11)
+        pdf.cell(0, 7, _latin(f"Target saddle height: {bf['target_saddle_mm']:.0f} mm (centre of BB to top of saddle)"),
+                 new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font('Helvetica', '', 9.5)
+    for n in bf.get('notes') or []:
+        pdf.multi_cell(0, 5, _latin(f"- {n}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    v = bf.get('video') or {}
+    rows = []
+    if v:
+        tgt = bf.get('target_saddle_mm')
+        rows.append(('Video: knee angle (Holmes, dynamic)', f"{tgt:.0f} mm" if tgt is not None else
+                     (f"{v['step_mm']:+.0f} mm" if v.get('step_mm') else 'keep'),
+                     f"knee bend at bottom {v['knee_flex_bdc']:.0f} deg; 25-35 deg static ~ 30-40 deg riding"))
+    for f in bf.get('formulas') or []:
+        rng = f.get('range')
+        val = f"{rng[0]:.0f}-{rng[1]:.0f} mm" if rng else f"{f['mm']:.0f} mm"
+        rows.append((f['name'], val, f.get('note') or 'inseam formula, sanity check only'))
+    if rows:
+        pdf.ln(1)
+        widths = [70, 30, 90]
+        pdf.set_font('Helvetica', 'B', 9)
+        pdf.set_fill_color(246, 246, 222)
+        for w, h in zip(widths, ['Method', 'BB to saddle top', 'Basis']):
+            pdf.cell(w, 7, h, border=1, align='C', fill=True)
+        pdf.ln()
+        pdf.set_font('Helvetica', '', 8.5)
+        for a, b, c in rows:
+            pdf.cell(widths[0], 6.5, _latin(a)[:48], border=1)
+            pdf.cell(widths[1], 6.5, _latin(b), border=1, align='C')
+            pdf.cell(widths[2], 6.5, _latin(c)[:64], border=1)
+            pdf.ln()
+    lc = bf.get('leg_check')
+    if lc:
+        pdf.set_font('Helvetica', 'I', 8.5)
+        pdf.multi_cell(0, 4.5, _latin(lc['text']), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    if crank:
+        pdf.ln(1)
+        pdf.set_font('Helvetica', 'B', 10)
+        pdf.cell(0, 6, 'Crank length', new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.set_font('Helvetica', '', 9.5)
+        pdf.multi_cell(0, 5, _latin(crank.get('summary', '')), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        if crank.get('guide_note'):
+            pdf.multi_cell(0, 5, _latin(crank['guide_note']), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        sim = [r for r in crank.get('sim') or [] if r['crank_mm'] <= crank.get('current_mm', 999)][-5:]
+        if sim:
+            pdf.set_font('Helvetica', 'I', 8.5)
+            pdf.multi_cell(0, 4.5, _latin('Simulated (saddle raised by the same amount): ' + '; '.join(
+                f"{r['crank_mm']:g} mm: knee {r['knee_flex']:.0f} deg, hip {r['hip_closed']:.0f} deg at the top"
+                for r in sim)), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font('Helvetica', 'I', 7.5)
+    pdf.set_text_color(110, 110, 110)
+    pdf.multi_cell(0, 3.8, _latin('Sources: ' + ' '.join(s['text'] for s in bf.get('sources') or [])),
+                   new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_text_color(0, 0, 0)
+
+
 def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=None, rider_name=""):
     """
     Build the PDF. Returns the PDF as bytes (and writes it to output_path if given).
@@ -150,6 +227,8 @@ def generate_fit_report(result, snapshot_paths, output_path=None, coach_text=Non
         pdf.cell(widths[3], 8, STATUS_TXT[st], border=1, align='C')
         pdf.set_text_color(0, 0, 0)
         pdf.ln()
+
+    _bike_section(pdf, result.get('bike_fit'))
 
     # Back & posture
     post = result.get('posture') or {}

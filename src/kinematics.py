@@ -48,6 +48,9 @@ BALL_OF_FOOT = 0.72      # fraction along heel->toe where the pedal spindle sits
 CONF_MIN = 0.35          # keypoints below this confidence are treated as missing
 HARMONICS = 4            # Fourier terms per angle curve
 THIGH_SHANK_FRACTION_OF_HEIGHT = 0.491  # Winter (2009) anthropometrics
+# Thigh + shank per unit inseam: Winter's 0.491 x stature over ANSUR II crotch height (0.481 x stature,
+# 2012 US Army survey, men and women alike). See src/bike_fit.py for the derivation.
+LEG_PER_INSEAM = 1.02
 
 
 # --------------------------------------------------------------------------- #
@@ -554,7 +557,7 @@ def angle_series(t):
 # 7. Main entry point
 # --------------------------------------------------------------------------- #
 @_quiet
-def analyze(frames, times, facing_side, crank_mm=172.5, rider_height_cm=None):
+def analyze(frames, times, facing_side, crank_mm=172.5, rider_height_cm=None, inseam_cm=None):
     """
     frames: list of per-frame raw keypoint dicts {name: (x, y, conf[, z])}
     times:  seconds for each frame
@@ -634,6 +637,15 @@ def analyze(frames, times, facing_side, crank_mm=172.5, rider_height_cm=None):
         # Rider height (anthropometric leg length) is the more reliable reference
         mm_per_px = (rider_height_cm * 10 * THIGH_SHANK_FRACTION_OF_HEIGHT) / (L1 + L2)
         scale_source = f'rider height ({rider_height_cm:g} cm)'
+    if inseam_cm:
+        # A measured inseam is a direct leg length, so it beats height-based proportions (crotch
+        # height varies ~3% of stature between people). Anatomical check: thigh and shank are about
+        # equal (Winter: 0.245 vs 0.246 of stature), so a thigh share outside 40-60% of the leg means the
+        # leg keypoints are off and the previous scale is kept.
+        cand = (inseam_cm * 10 * LEG_PER_INSEAM) / (L1 + L2)
+        if 0.40 <= L1 / (L1 + L2) <= 0.60:
+            mm_per_px = cand
+            scale_source = f'inseam ({inseam_cm:g} cm)'
     d['mm_per_px'], d['scale_source'] = mm_per_px, scale_source
     d['facing'] = 'right' if fwd > 0 else 'left'
 

@@ -18,6 +18,7 @@ from src import pose_backends as pb  # noqa: E402
 from src import kinematics as kin  # noqa: E402
 from src import posture  # noqa: E402
 from src import extended  # noqa: E402
+from src import bike_fit  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
@@ -172,14 +173,33 @@ def score_result(res, profile_key, flexibility='average', pains=()):
         recs.sort(key=lambda r: r['priority'])
     res['recommendations'] = recs
     res['posture_check'] = posture.posture_checks(res)
+    # Rider & bike measurements (inseam, saddle height...): absolute targets and cross-checks
+    bf = bike_fit.assess(res)
+    bike_fit.annotate_recommendations(recs, bf)
+    crank_rec = bike_fit.crank_recommendation(bf)
+    if crank_rec:
+        recs.append(crank_rec)
+        recs.sort(key=lambda r: r['priority'])
+    return res
+
+
+def set_measurements(res, inseam_cm=None, bike=None):
+    """Store the rider's inseam and bike measurements on a result before scoring."""
+    if inseam_cm is not None:
+        res['rider'] = dict(res.get('rider') or {}, inseam_cm=inseam_cm)
+    if bike:
+        res['bike'] = dict(res.get('bike') or {}, **bike)
     return res
 
 
 def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
                   target_fps=30, max_seconds=45, max_width=1280, backend='auto', crank_mm=172.5, rider_height_cm=None,
-                  flexibility='average', pains=()):
+                  flexibility='average', pains=(), inseam_cm=None, bike=None):
     """
     Analyse a side-on cycling video.
+
+    inseam_cm (optional) is the preferred millimetre scale; bike is an optional dict of measured
+    bike dimensions (see src/bike_fit.py) used for absolute targets.
 
     progress_cb(fraction, message, stage) is called as work proceeds.
     Returns a JSON-friendly result dict (snapshots hold JPEG bytes).
@@ -274,7 +294,8 @@ def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
 
     facing = 'left' if side_votes['left'] >= side_votes['right'] else 'right'
     report(0.82, "Fixing left/right leg swaps", 'model')
-    kin_res = kin.analyze(raw_frames, times, facing, crank_mm=crank_mm, rider_height_cm=rider_height_cm)
+    kin_res = kin.analyze(raw_frames, times, facing, crank_mm=crank_mm, rider_height_cm=rider_height_cm,
+                          inseam_cm=inseam_cm)
     report(0.9, "Modelling pedal strokes", 'model')
 
     ang = kin_res['angles']
@@ -451,6 +472,7 @@ def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
     if post:
         res['snapshots']['posture'] = {'title': 'Back & posture analysis', 'angles': {},
                                        'jpg': _to_jpeg(posture_panel(res), width=1400, quality=88)}
+    set_measurements(res, inseam_cm, bike)
     score_result(res, profile_key, flexibility, pains)
     report(1.0, "Done", 'report')
     return res
@@ -545,7 +567,8 @@ def load_image(path_or_bytes):
 
 
 def analyze_image(path_or_bytes, profile_key=fp.DEFAULT_PROFILE, crank_position='auto',
-                  max_width=1600, backend='auto', flexibility='average', pains=()):
+                  max_width=1600, backend='auto', flexibility='average', pains=(), inseam_cm=None, bike=None,
+                  crank_mm=None):
     """
     Analyse a single side-on photo.
 
@@ -612,6 +635,9 @@ def analyze_image(path_or_bytes, profile_key=fp.DEFAULT_PROFILE, crank_position=
         'quality': {},
         'extra': {'side': side, 'crank_position': crank_position},
     }
+    if crank_mm:
+        res['rider'] = {'crank_mm': crank_mm}
+    set_measurements(res, inseam_cm, bike)
     return score_result(res, profile_key, flexibility, pains)
 
 

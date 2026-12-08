@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
-from src import coach, engine, fit_profiles as fp, frontal, pose_backends as pb, report, video_export  # noqa: E402
+from src import bike_fit, coach, engine, fit_profiles as fp, frontal, pose_backends as pb, report, video_export  # noqa: E402
 
 VERSION = "3.0.0"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -166,7 +166,14 @@ def _load(sid):
     if not os.path.exists(path):
         raise HTTPException(404, "Fit not found")
     with open(path, 'r', encoding='utf-8') as f:
-        return json.load(f)
+        data = json.load(f)
+    if isinstance(data, dict) and 'bike_fit' not in data and data.get('metrics') and data.get('ranges'):
+        # Fits saved before rider/bike measurements existed: add the (input-free) check on the fly
+        try:
+            bike_fit.assess(data)
+        except Exception:  # pragma: no cover - an old fit should still open
+            pass
+    return data
 
 
 def _json_safe(obj):
@@ -254,6 +261,13 @@ def _check_inputs(profile, backend, crank_mm, rider_height):
         raise HTTPException(400, "Enter a crank length between 150 and 185 mm.")
 
 
+def _check_measurements(**vals):
+    """Validate optional rider/bike measurements (inseam, saddle height, ...); 400 on a bad value."""
+    err = bike_fit.validate(**vals)
+    if err:
+        raise HTTPException(400, err)
+
+
 def _sample_path(sample_id):
     path = os.path.realpath(os.path.join(SAMPLES_DIR, sample_id))
     if (not path.startswith(os.path.realpath(SAMPLES_DIR) + os.sep) or not os.path.isfile(path)
@@ -312,12 +326,14 @@ def _run_job(jid, sid, media_path, media_type, params, source, title, rider):
                 _set_job(jid, progress=round(frac, 3), message=msg, stage=stage)
 
             if media_type == 'video' and params.pop('view', 'side') == 'front':
+                # Bike measurements only feed the side-view saddle/crank checks
+                params = {k: v for k, v in params.items() if k not in ('inseam_cm', 'bike')}
                 res = frontal.analyze_front_video(media_path, progress_cb=cb, **params)
             elif media_type == 'video':
                 res = engine.analyze_video(media_path, progress_cb=cb, **params)
             else:
                 params = {k: v for k, v in params.items()
-                          if k in ('profile_key', 'backend', 'flexibility', 'pains')}
+                          if k in ('profile_key', 'backend', 'flexibility', 'pains', 'inseam_cm', 'bike', 'crank_mm')}
                 res = engine.analyze_image(media_path, **params)
             res = _finalize(sid, res, source, title, rider)
             _save(sid, res)
@@ -394,9 +410,18 @@ def create_job(
     flexibility: str = Form("average"),
     pains: Optional[str] = Form(""),
     view: Optional[str] = Form("side"),
+    inseam: Optional[float] = Form(None),
+    saddle_height_mm: Optional[float] = Form(None),
+    saddle_setback_mm: Optional[float] = Form(None),
+    bar_drop_mm: Optional[float] = Form(None),
+    stem_mm: Optional[float] = Form(None),
+    reach_mm: Optional[float] = Form(None),
 ):
     _check_inputs(profile, backend, crank_mm, rider_height)
     view = _check_view(view)
+    bike = dict(saddle_height_mm=saddle_height_mm, saddle_setback_mm=saddle_setback_mm, bar_drop_mm=bar_drop_mm,
+                stem_mm=stem_mm, reach_mm=reach_mm)
+    _check_measurements(inseam_cm=inseam, **bike)
     if flexibility not in fp.FLEXIBILITY:
         flexibility = 'average'
     pain_list = [p for p in (pains or '').split(',') if p in fp.PAINS]
@@ -441,8 +466,10 @@ def create_job(
         raise HTTPException(400, "Choose a video or photo to analyse.")
 
     params = dict(profile_key=profile, backend=backend, crank_mm=crank_mm, rider_height_cm=rider_height,
-                  flexibility=flexibility, pains=pain_list, view=view)
-    rider = {'name': (rider_name or '').strip()[:60], 'height_cm': rider_height, 'crank_mm': crank_mm}
+                  flexibility=flexibility, pains=pain_list, view=view, inseam_cm=inseam,
+                  bike=bike_fit.bike_dict(**bike))
+    rider = {'name': (rider_name or '').strip()[:60], 'height_cm': rider_height, 'crank_mm': crank_mm,
+             'inseam_cm': inseam}
     jid = uuid.uuid4().hex
     with JOBS_LOCK:
         _prune_jobs()
@@ -539,13 +566,26 @@ class RescoreRequest(BaseModel):
     profile: str
     flexibility: str = 'average'
     pains: List[str] = []
+    # Optional measurements: leave a field out to keep the stored value, send null to clear it.
+    inseam_cm: Optional[float] = None
+    saddle_height_mm: Optional[float] = None
+    saddle_setback_mm: Optional[float] = None
+    bar_drop_mm: Optional[float] = None
+    stem_mm: Optional[float] = None
+    reach_mm: Optional[float] = None
 
 
 @app.post("/api/sessions/{sid}/rescore")
 def rescore(sid: str, req: RescoreRequest):
     if req.profile not in fp.PROFILES:
         raise HTTPException(400, f"Unknown riding style '{req.profile}'")
+    given = {k: getattr(req, k) for k in ('inseam_cm',) + bike_fit.BIKE_KEYS if k in req.model_fields_set}
+    _check_measurements(**given)
     data = _load(sid)
+    if 'inseam_cm' in given:
+        data['rider'] = dict(data.get('rider') or {}, inseam_cm=given.pop('inseam_cm'))
+    if given:
+        data['bike'] = dict(bike_fit.bike_dict(**(data.get('bike') or {})), **given)
     flex = req.flexibility if req.flexibility in fp.FLEXIBILITY else 'average'
     pains = [p for p in req.pains if p in fp.PAINS]
     if data.get('mode') == 'front':
@@ -612,9 +652,19 @@ def analyze_media(
     crank_mm: float = Form(172.5),
     rider_height: Optional[float] = Form(None),
     view: Optional[str] = Form("side"),
+    inseam: Optional[float] = Form(None),
+    saddle_height_mm: Optional[float] = Form(None),
+    saddle_setback_mm: Optional[float] = Form(None),
+    bar_drop_mm: Optional[float] = Form(None),
+    stem_mm: Optional[float] = Form(None),
+    reach_mm: Optional[float] = Form(None),
 ):
     _check_inputs(profile, backend, crank_mm, rider_height)
     view = _check_view(view)
+    bike = dict(saddle_height_mm=saddle_height_mm, saddle_setback_mm=saddle_setback_mm, bar_drop_mm=bar_drop_mm,
+                stem_mm=stem_mm, reach_mm=reach_mm)
+    _check_measurements(inseam_cm=inseam, **bike)
+    bike = bike_fit.bike_dict(**bike)
     tmp = None
     try:
         if file and file.filename:
@@ -632,13 +682,14 @@ def analyze_media(
         with WORKER:
             if path.lower().endswith(IMAGE_EXT):
                 _check_view(view, 'image')
-                res = engine.analyze_image(path, profile_key=profile, backend=backend)
+                res = engine.analyze_image(path, profile_key=profile, backend=backend, crank_mm=crank_mm,
+                                           inseam_cm=inseam, bike=bike)
             elif view == 'front':
                 res = frontal.analyze_front_video(path, profile_key=profile, backend=backend, crank_mm=crank_mm,
                                                   rider_height_cm=rider_height)
             else:
                 res = engine.analyze_video(path, profile_key=profile, backend=backend, crank_mm=crank_mm,
-                                           rider_height_cm=rider_height)
+                                           rider_height_cm=rider_height, inseam_cm=inseam, bike=bike)
         res['snapshots'] = {k: {'title': s['title']} for k, s in (res.get('snapshots') or {}).items()}
         return _json_safe(res)
     except engine.AnalysisError as e:

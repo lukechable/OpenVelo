@@ -399,3 +399,239 @@ def test_web_access_token_flow(monkeypatch):
     assert c.get('/api/config').status_code == 200          # cookie now stored by the client
     c.cookies.clear()
     assert c.get('/api/config', headers={'Authorization': 'Bearer s3cret-token'}).status_code == 200
+
+
+# --------------------------------------------------------------------------- #
+# Rider & bike measurements (src/bike_fit.py)
+# --------------------------------------------------------------------------- #
+from src import bike_fit as bf  # noqa: E402
+
+DEMO_JSON = os.path.join(os.path.dirname(__file__), '..', 'assets', 'demo', 'result.json')
+
+
+def _demo():
+    import json
+    with open(DEMO_JSON, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def _bike_res(knee_ext=135.0, adj=9.0, saddle=735.0, inseam=84.0, profile='road_endurance', **metrics):
+    ranges, _ = fp.personalize(profile)
+    m = {'knee_ext': knee_ext, 'knee_flex': 70.0, 'hip_closed': 55.0, 'torso': 50.0, 'shoulder': 88.0, 'elbow': 155.0}
+    m.update(metrics)
+    return {'mode': 'video', 'profile': profile, 'metrics': m, 'ranges': {k: list(v) for k, v in ranges.items()},
+            'biomech': {'saddle_adj_mm': adj}, 'rider': {'crank_mm': 172.5, 'inseam_cm': inseam},
+            'bike': {'saddle_height_mm': saddle}}
+
+
+def test_saddle_height_formulas():
+    assert abs(bf.lemond_mm(84) - 741.72) < 1e-6                      # 0.883 x 840
+    assert abs(bf.hamley_mm(84, 172.5) - (915.6 - 172.5)) < 1e-6      # 109% pedal-based minus crank
+    assert abs(bf.hamley_mm(84, 172.5, 1.06) - (890.4 - 172.5)) < 1e-6
+    # Ferrer-Roca: SH(cm) = 22.1 + 0.896 E - 0.15 KA, pedal-based. The paper quotes 108.6-110.4% of inseam
+    # at 30-40 deg for its sample (mean inseam (10 x 87 + 13 x 82.5) / 23 = 84.46 cm)
+    pct = [(bf.ferrer_roca_mm(84.46, a, 0) / 844.6) for a in (40, 30)]
+    assert abs(pct[0] - 1.086) < 0.002 and abs(pct[1] - 1.104) < 0.002
+    rows, band = bf.saddle_formulas(84, 172.5)
+    assert [r['key'] for r in rows] == ['lemond', 'hamley', 'ferrer']
+    assert band == [717.9, 743.1]
+    assert bf.saddle_formulas(None) == ([], None)
+
+
+def test_measurement_validation():
+    assert bf.validate(inseam_cm=84, saddle_height_mm=735, saddle_setback_mm=-20, bar_drop_mm=-30,
+                       stem_mm=100, reach_mm=520) is None
+    assert bf.validate(inseam_cm=None, saddle_height_mm=None) is None
+    assert 'inseam' in bf.validate(inseam_cm=30)
+    assert 'saddle height' in bf.validate(saddle_height_mm=1500)
+    assert 'setback' in bf.validate(saddle_setback_mm=400)
+    assert 'drop' in bf.validate(bar_drop_mm=float('nan'))
+    assert 'stem' in bf.validate(stem_mm=5)
+
+
+def test_saddle_step_matches_plan_and_absolute_target():
+    rng = (140, 150)
+    assert fp.saddle_step_mm(145, rng, 5) == 0.0
+    assert fp.saddle_step_mm(135, rng, 9.4) == 9.4
+    assert fp.saddle_step_mm(155, rng, -30) == -15             # capped to one safe step
+    assert fp.saddle_step_mm(139.5, rng, 0.5) == 2             # minimum useful step
+    assert fp.saddle_step_mm(139.5, rng, None) == (145 - 139.5) * fp.MM_PER_KNEE_DEGREE
+
+    res = _bike_res(knee_ext=135, adj=9.4)
+    out = bf.assess(res)
+    assert out['target_saddle_mm'] == 744 and out['video']['step_mm'] == 9.4
+    assert out['current_vs_formulas'] == 'within'
+    recs = fp.build_recommendations(res['metrics'], 'road_endurance', {'saddle_adj_mm': 9.4, 'mode': 'video'},
+                                    ranges=res['ranges'])
+    bf.annotate_recommendations(recs, out)
+    saddle = [r for r in recs if r['metric'] == 'knee_ext'][0]
+    assert saddle['title'] == 'Raise your saddle ~9 mm (to about 744 mm)'
+    assert '735 mm now' in saddle['detail'] and saddle['target_mm'] == 744
+
+    capped = bf.assess(_bike_res(knee_ext=160, adj=-24))
+    assert capped['target_saddle_mm'] == 720 and capped['video']['capped']
+    assert any('first step' in n for n in capped['notes'])
+    keep = bf.assess(_bike_res(knee_ext=146, adj=None))
+    assert keep['target_saddle_mm'] == 735 and keep['notes'][0].startswith('Keep your saddle at 735 mm')
+    # Photo fits get the formulas but no video-derived target
+    photo = _bike_res(knee_ext=146)
+    photo['mode'] = 'image'
+    assert bf.assess(photo)['target_saddle_mm'] is None
+
+
+def test_bike_fit_tolerates_old_results():
+    out = bf.assess({'metrics': {}, 'ranges': {}})
+    assert out['formulas'] == [] and out['target_saddle_mm'] is None and out['crank'] is None
+    d = _demo()
+    d.pop('bike', None)
+    out = bf.assess(d)
+    assert out['inputs']['inseam_cm'] is None and out['video']['knee_ext'] > 0
+
+
+def test_leg_length_cross_check():
+    bio = {'thigh_mm': 430.0, 'shank_mm': 427.0, 'scale_source': 'rider height (178 cm)'}
+    ok = bf.leg_check(bio, 84)
+    assert ok['status'] == 'ok' and abs(ok['ratio'] - 857 / (1.02 * 840)) < 1e-3
+    assert bf.leg_check(dict(bio, thigh_mm=560.0, shank_mm=520.0), 84)['status'] == 'warn'
+    assert bf.leg_check(dict(bio, scale_source='inseam (84 cm)'), 84)['status'] == 'scaled'
+    # Inseam edited after an inseam-scaled analysis: cross-check against the new value, suggest re-analysing
+    edited = bf.leg_check(dict(bio, scale_source='inseam (84 cm)'), 100)
+    assert edited['status'] == 'warn' and 'Re-analyse' in edited['text']
+    assert bf.leg_check(bio, None) is None
+
+
+def test_crank_simulation_on_demo_geometry():
+    d = _demo()
+    sim = bf.crank_simulation(d)
+    by = {r['crank_mm']: r for r in sim}
+    cur = by[172.5]
+    assert abs(cur['knee_flex'] - d['metrics']['knee_flex']) <= 0.05     # calibrated to the measurement
+    assert abs(cur['hip_closed'] - d['metrics']['hip_closed']) <= 0.05
+    # Shorter cranks (saddle raised to match) open the knee and hip at the top, monotonically
+    shorter = [by[c] for c in sorted(by) if c <= 172.5]
+    assert all(a['knee_flex'] > b['knee_flex'] for a, b in zip(shorter, shorter[1:]))
+    assert all(a['hip_closed'] > b['hip_closed'] for a, b in zip(shorter, shorter[1:]))
+    gain5 = by[167.5]['knee_flex'] - cur['knee_flex']
+    assert 0.8 < gain5 < 3.0 and by[167.5]['saddle_change_mm'] == 5
+    d['mode'] = 'image'
+    assert bf.crank_simulation(d) is None
+
+
+def test_crank_advice_is_cautious():
+    sim = [{'crank_mm': c, 'saddle_change_mm': 172.5 - c, 'knee_flex': 70 + (172.5 - c) * 0.3,
+            'hip_closed': 47 + (172.5 - c) * 0.2} for c in (160, 162.5, 165, 167.5, 170, 172.5, 175)]
+    # In range: no change, even for a short inseam (rules of thumb are only a cross-check)
+    ok = bf.crank_advice(_bike_res(knee_ext=145, inseam=72, hip_closed=55), sim)
+    assert ok['status'] == 'ok' and ok['suggest_mm'] is None and 'longer than the inseam' in ok['guide_note']
+    # Closed hip in a TT position: the smallest change that reaches the target
+    # A sub-degree shortfall isn't a reason to buy cranks (same margins as the plan's hip/knee items)
+    near = bf.crank_advice(_bike_res(knee_ext=145, profile='tri_tt', hip_closed=39.5, knee_flex=63.0), sim)
+    assert near['status'] == 'ok' and near['suggest_mm'] is None
+    res = _bike_res(knee_ext=145, profile='tri_tt', hip_closed=37.0)
+    adv = bf.crank_advice(res, [dict(r, hip_closed=r['hip_closed'] - 9) for r in sim])
+    assert adv['status'] == 'consider' and adv['suggest_mm'] == 162.5 and adv['enough'] is True  # 40 deg reached
+    assert 'Raise the saddle by the same 10 mm' in adv['summary']
+    # Not reachable within 15 mm: suggest ~10 mm shorter and say it may not be enough
+    adv = bf.crank_advice(res, [dict(r, hip_closed=r['hip_closed'] - 20) for r in sim])
+    assert adv['suggest_mm'] == 162.5 and adv['enough'] is False and 'may not be enough' in adv['summary']
+    # Front-of-hip pain alone is a reason; never suggest longer cranks
+    res = _bike_res(knee_ext=145, hip_closed=60)
+    res['rider']['pains'] = ['hip']
+    adv = bf.crank_advice(res, sim)
+    assert adv['status'] == 'consider' and adv['suggest_mm'] < 172.5
+    adv = bf.crank_advice(res, None)
+    assert adv['suggest_mm'] == 167.5
+    rec = bf.crank_recommendation({'crank': adv})
+    assert rec['priority'] == 3 and rec['title'] == 'Consider 167.5 mm cranks'
+
+
+def test_stem_and_bar_drop_context():
+    res = _bike_res(knee_ext=145, shoulder=75.0)
+    res['bike']['stem_mm'] = 100
+    res['bike']['bar_drop_mm'] = 80
+    res['rider']['flexibility'] = 'limited'
+    out = bf.assess(res)
+    recs = fp.build_recommendations(res['metrics'], 'road_endurance', {}, ranges=res['ranges'])
+    bf.annotate_recommendations(recs, out)
+    reach = [r for r in recs if r['metric'] == 'shoulder'][0]
+    assert 'try a 110 mm stem' in reach['detail'].replace('trying', 'try')
+    assert any('Holliday & Swart' in n for n in out['notes'])
+
+
+def test_score_result_adds_targets_and_pdf_section():
+    from src import engine
+    d = _demo()
+    engine.set_measurements(d, 84, {'saddle_height_mm': 735.0})
+    engine.score_result(d, 'tri_tt', 'average', [])
+    assert d['bike_fit']['inputs']['saddle_height_mm'] == 735 and d['bike_fit']['formula_band_mm']
+    import json
+    json.dumps(d['bike_fit'], allow_nan=False)
+    pdf = report.generate_fit_report(d, {}, coach_text='x')
+    assert pdf[:4] == b'%PDF' and len(pdf) > 1500
+
+
+def test_video_job_uses_inseam_scale_and_stores_bike(tmp_path, monkeypatch):
+    import json
+    from src import engine
+    det = _IorobustDetector()
+    monkeypatch.setattr(pb, 'make_backend', lambda name, mode='video': det)
+    res = engine.analyze_video(_iorobust_video(tmp_path), backend='mediapipe', rider_height_cm=175,
+                               inseam_cm=80, bike={'saddle_height_mm': 700.0})
+    bio = res['biomech']
+    assert bio['scale_source'] == 'inseam (80 cm)'
+    assert abs(bio['thigh_mm'] + bio['shank_mm'] - 1.02 * 800) < 1.0
+    assert res['rider']['inseam_cm'] == 80 and res['bike']['saddle_height_mm'] == 700
+    assert res['bike_fit']['target_saddle_mm'] is not None
+    assert res['bike_fit']['leg_check']['status'] == 'scaled'
+    json.dumps(res['bike_fit'], allow_nan=False)
+    # Rescoring with a different inseam keeps the analysis-time scale but no longer claims it's from the new one
+    engine.set_measurements(res, 90)
+    engine.score_result(res, res['profile'])
+    assert res['bike_fit']['leg_check']['status'] != 'scaled' and 'Re-analyse' in res['bike_fit']['leg_check']['text']
+
+
+def _session_client(monkeypatch, tmp_path):
+    import json
+    c = _web_client(monkeypatch)
+    from src.web import app as web
+    monkeypatch.setattr(web, 'SESSIONS_DIR', str(tmp_path))
+    d = _demo()
+    d.pop('bike_fit', None)
+    d['id'] = 'old-fit'
+    os.makedirs(tmp_path / 'old-fit')
+    with open(tmp_path / 'old-fit' / 'result.json', 'w', encoding='utf-8') as f:
+        json.dump(d, f)
+    return c
+
+
+def test_web_rescore_with_bike_inputs(monkeypatch, tmp_path):
+    import json
+    c = _session_client(monkeypatch, tmp_path)
+    # An old session (no bike data) still loads, with an input-free check added on the fly
+    old = c.get('/api/sessions/old-fit').json()
+    assert old['bike_fit']['inputs']['saddle_height_mm'] is None
+    body = {'profile': 'tri_tt', 'inseam_cm': 84, 'saddle_height_mm': 735, 'bar_drop_mm': 90}
+    r = c.post('/api/sessions/old-fit/rescore', json=body)
+    assert r.status_code == 200
+    data = r.json()
+    assert data['rider']['inseam_cm'] == 84 and data['bike']['saddle_height_mm'] == 735
+    assert data['bike_fit']['target_saddle_mm'] is not None and data['bike_fit']['formula_band_mm']
+    with open(tmp_path / 'old-fit' / 'result.json', encoding='utf-8') as f:
+        assert json.load(f)['bike']['bar_drop_mm'] == 90
+    # Leaving fields out keeps them (the riding-style dropdown); explicit null clears one
+    kept = c.post('/api/sessions/old-fit/rescore', json={'profile': 'road_race'}).json()
+    assert kept['bike']['saddle_height_mm'] == 735 and kept['rider']['inseam_cm'] == 84
+    cleared = c.post('/api/sessions/old-fit/rescore', json={'profile': 'road_race', 'saddle_height_mm': None}).json()
+    assert cleared['bike']['saddle_height_mm'] is None and cleared['bike']['bar_drop_mm'] == 90
+    assert cleared['bike_fit']['target_saddle_mm'] is None
+    # Out-of-range values are rejected before anything is saved
+    assert c.post('/api/sessions/old-fit/rescore', json={'profile': 'tri_tt', 'inseam_cm': 300}).status_code == 400
+    assert c.get('/api/sessions/old-fit/report.pdf').status_code == 200
+
+
+def test_web_job_validates_measurements(monkeypatch):
+    c = _web_client(monkeypatch)
+    for field, value in (('inseam', '20'), ('saddle_height_mm', '2000'), ('bar_drop_mm', '900'), ('stem_mm', '1')):
+        r = c.post('/api/jobs', data={'sample_id': 'videos/testvideo1.mp4', field: value})
+        assert r.status_code == 400, field
+        assert c.post('/api/analyze', data={'sample_id': 'images/1.jpg', field: value}).status_code == 400

@@ -25,6 +25,10 @@ def main():
     parser.add_argument("--rider_name", type=str, default="", help="Rider name for the report")
     parser.add_argument("--crank_mm", type=float, default=172.5, help="Crank arm length in mm")
     parser.add_argument("--rider_height", type=float, help="Rider height in cm for scale")
+    parser.add_argument("--inseam", type=float, help="Inseam in cm (barefoot, book pressed up firmly); "
+                        "preferred mm scale and saddle-height cross-check")
+    parser.add_argument("--saddle_height", type=float,
+                        help="Current saddle height in mm (centre of BB to top of saddle) for an absolute target")
     parser.add_argument("--video_out", "-ov", type=str,
                         help="Also write a side-by-side analysis video (ride + back & posture panel)")
     args = parser.parse_args()
@@ -48,6 +52,8 @@ def main():
             progress_cb=progress,
             crank_mm=args.crank_mm,
             rider_height_cm=args.rider_height,
+            inseam_cm=args.inseam,
+            bike={'saddle_height_mm': args.saddle_height} if args.saddle_height else None,
         )
     except engine.AnalysisError as e:
         print(f"\n❌ Analysis error: {e}")

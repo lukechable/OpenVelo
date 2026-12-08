@@ -1127,3 +1127,24 @@ dialog::backdrop { background: var(--color-backdrop); backdrop-filter: blur(4px)
 .metric[data-check] .metric-top { flex-wrap: wrap; }
 .metric[data-check] .metric-name { min-width: 0; overflow-wrap: anywhere; }
 .metric[data-check] .metric-value { white-space: normal; font-size: 1.125rem; }
+/* Your bike & saddle height card */
+.bike-card [data-bike-body] { display: grid; gap: var(--s-4); }
+.bike-target { display: grid; gap: var(--s-2); }
+.bike-target .readout { background: var(--color-surface-inset); backdrop-filter: none; }
+.bike-target .readout-value { font-size: 1.5rem; }
+.bike-kv { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+.bike-sub { display: grid; gap: var(--s-2); min-width: 0; }
+.bike-sub-title { font-size: 0.9375rem; font-weight: 600; display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; justify-content: space-between; }
+.bike-table th small { display: block; font-weight: 400; color: var(--color-text-muted); margin-top: 2px; text-wrap: pretty; }
+.bike-table tbody th { color: var(--color-text); font-weight: 500; }
+.bike-table td { white-space: nowrap; text-align: end; }
+.bike-table thead th:last-child { text-align: end; }
+.bike-row-video th, .bike-row-video td { background: var(--color-surface-inset); }
+.bike-card .simulator { margin-top: var(--s-2); }
+.bike-details summary { font-size: 0.8125rem; color: var(--color-text-secondary); cursor: pointer; list-style: none; display: inline-flex; gap: 4px; align-items: center; min-height: 32px; }
+.bike-details summary::-webkit-details-marker { display: none; }
+.bike-details summary .icon { width: 14px; height: 14px; transition: rotate var(--dur-fast) ease-out; }
+.bike-details[open] summary .icon { rotate: 90deg; }
+.bike-fields { display: grid; gap: var(--s-3); grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-top: var(--s-2); }
+.bike-fields .field + .field { margin-top: 0; }
+.bike-sources { font-size: 0.75rem; color: var(--color-text-muted); padding-inline-start: var(--s-4); display: grid; gap: 4px; margin-top: var(--s-2); }
