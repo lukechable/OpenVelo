@@ -28,9 +28,10 @@ OpenVelo is an independent open-source project and is not affiliated with MyVelo
 
 - **New in 3.0: back roundness and posture correctness.** OpenVelo traces your back from hips to shoulders in every frame and tells you whether you ride with a neutral or rounded back, stroke by stroke. A posture checklist combines back shape with torso, shoulder, elbow and pelvis stability, so you can ride longer and more comfortably. See [Back & posture](#back--posture).
 
-- **Chat-style onboarding.** A fit assistant asks six quick questions (riding style, height, flexibility, discomfort, cranks). Answer in your own words ("5'10\"", "Ironman training", "my knees ache at the front") or tap a suggestion; it all runs offline, with no AI service. Then a camera-setup guide, and either an upload or an in-browser recording with a **live framing check** that confirms you're side-on, in frame and pedalling.
+- **Chat-style onboarding.** A fit assistant asks a few quick questions (riding style, height, flexibility, discomfort, cranks), then three optional ones you can skip: your inseam, your current saddle height, and other bike measurements (saddle setback, bar drop, stem, reach). Answer in your own words ("5'10\"", "Ironman training", "my knees ache at the front") or tap a suggestion; it all runs offline, with no AI service. Then a camera-setup guide, and either an upload or an in-browser recording with a **live framing check** that confirms you're side-on, in frame and pedalling.
 - **Measured angles with confidence.** Knee extension and bend, hip, torso, shoulder and elbow, each reported with a 95% range.
 - **A ranked adjustment plan.** Saddle height is given in millimetres when your height is known. A **saddle-height simulator** lets you preview the effect of each change.
+- **Your bike, in absolute numbers.** Add your inseam and current saddle height (in the onboarding chat, or later on the fit report) and the plan says "set it to 742 mm", not just "raise ~8 mm". A saddle height check compares the video's target with the classic inseam formulas (LeMond, Hamley & Thomas 109%, Ferrer-Roca), and a **crank length simulator** predicts how shorter cranks would open your knee and hip at the top of the stroke. See [Saddle height, inseam and crank length](#saddle-height-inseam-and-crank-length).
 - **Interactive report.** Your video plays with the skeleton, joint angles, crank, a tracked pedal box and your back contour (green, amber or red by roundness) drawn on top. The pedal-stroke chart and the posture charts are synced to playback.
 - **Back & posture charts.** Hip and shoulder vertical displacement, a back roundness map, the average back shape of every pedal stroke, and stroke timing (average, fastest, slowest). Click a chart to jump the video there. All of it is in the PDF too.
 - **Analysis video export.** One click on **Export video** renders a side-by-side MP4: your ride with skeleton, back contour and pedal box, next to a live panel that fills in as you pedal (displacement, roundness map, back shape per stroke, stroke timing and a per-stroke back verdict). Ready to share or send to a coach.
@@ -85,6 +86,7 @@ By default the studio only answers on this computer (`127.0.0.1`/`localhost`), a
 | Use bright, even light and fitted clothing | Helps the tracker find your joints |
 | Pedal normally for 20–30 s on a trainer, at about 85–95 rpm | Gives 20+ strokes to model |
 | Enter your height in step 1 | Converts angles into millimetre adjustments |
+| Optionally add your inseam and saddle height | A better millimetre scale, and an exact target saddle height |
 
 The browser camera check needs a secure page. It works at `http://127.0.0.1` on the same computer. Recording from a phone over your network would need HTTPS, so record on the phone instead and upload the file.
 
@@ -182,9 +184,10 @@ Whole strokes are resampled with replacement (B = 200), the model is re-fitted, 
 
 ### 8. Millimetre scale and derived quantities
 
-The scale (mm per pixel) comes from:
+The scale (mm per pixel) comes from, in order of preference:
 
-- **Rider height** (preferred), using Winter's anthropometrics: thigh + shank ≈ 0.491·H, so $s = \dfrac{0.491 H}{\bar L_{\text{thigh}} + \bar L_{\text{shank}}}$.
+- **Inseam** (when given): thigh + shank ≈ 1.02 × inseam, so $s = \dfrac{1.02\,I}{\bar L_{\text{thigh}} + \bar L_{\text{shank}}}$. The 1.02 is Winter's 0.491·H over ANSUR II crotch height (0.481·H for both men and women). Crotch height varies about 3% of stature between people, so a measured inseam beats height. It's used only if the video's thigh is 40–60% of the leg (thigh and shank are about equal), otherwise the next source is used.
+- **Rider height**, using Winter's anthropometrics: thigh + shank ≈ 0.491·H, so $s = \dfrac{0.491 H}{\bar L_{\text{thigh}} + \bar L_{\text{shank}}}$.
 - **Crank circle**, $s = \text{crank length}/r$. This is used only if the implied thigh length is anatomically plausible (330–560 mm), because motion blur on shoes shrinks the fitted radius.
 
 With a scale available:
@@ -202,6 +205,7 @@ Each discipline has published dynamic-fit ranges (table below). These shift with
 - **Front-of-knee pain:** favour the upper end of knee extension.
 - **Back-of-knee pain:** cap over-extension (−3° at the top of the range).
 - **Neck, shoulder or hand pain:** shorter reach and a slightly higher front end.
+- **Front-of-hip pain:** hip target +3° (a closed hip at the top of the stroke pinches the front of the hip).
 
 Each angle is graded **In range**, **Close** (within 3°) or **Adjust**. The fit score is a weighted share in range: knee extension ×3, hip ×2, shoulder ×1.5, knee bend and torso ×1, elbow ×0.5, with partial credit for "Close".
 
@@ -216,6 +220,47 @@ Each fit is graded Good, Fair or Poor from:
 - whether a stroke model could be built.
 
 Poor captures get specific advice on how to re-film.
+
+## Saddle height, inseam and crank length
+
+Angles tell you which way to move; your bike's measurements turn that into a number you can set with a tape measure (implemented in [`src/bike_fit.py`](src/bike_fit.py)). All inputs are optional: give them in the onboarding chat or add them on the fit report afterwards (**Your bike & saddle height → Edit measurements**), and the plan updates without re-running the video.
+
+| Input | How to measure |
+| --- | --- |
+| Inseam | Barefoot against a wall, a book pressed up firmly between your legs, floor to the top of the book (cm) |
+| Saddle height | Centre of the bottom bracket to the top of the saddle, along the seat tube (mm) |
+| Saddle setback | How far the saddle nose sits behind the bottom bracket; negative if ahead (mm) |
+| Bar drop | Top of the saddle to the top of the bars; negative if the bars are higher (mm) |
+| Stem, reach | Stem length; saddle nose to the centre of the handlebar (mm) |
+
+**Absolute target.** With a current saddle height, the target is *current + the plan's step*, where the step is the same law-of-cosines change shown in the plan (§8, clamped to 2–15 mm). If the change needed is bigger than 15 mm, the target is marked as a first step. If your knee extension is already in range, the target is your current height. The saddle-height simulator also shows the absolute height. With a stem length, a "reach looks short/long" item names the stem to try.
+
+**Saddle height check.** Classic inseam methods, all converted to bottom bracket → top of saddle:
+
+| Method | Formula | Source |
+| --- | --- | --- |
+| LeMond | 0.883 × inseam | LeMond & Gordis, *Greg LeMond's Complete Book of Bicycling* (1987) |
+| Hamley & Thomas | 1.09 × inseam − crank (106–109% band) | Hamley & Thomas, *J Physiol* 1967;191:55P; band from Gregor & Broker 1991 |
+| Ferrer-Roca regression | (22.1 + 0.896·inseam − 0.15·knee flexion) cm − crank, at 30–40° | Ferrer-Roca et al., *J Strength Cond Res* 2012;26(11):3025–3029 |
+| Holmes (knee angle) | 25–35° knee flexion at bottom dead centre (static) | Holmes, Pruitt & Whalen, *Clin Sports Med* 1994;13(1):187–203 |
+
+The Holmes method is what the video measures, but while riding: lateral pelvic tilt adds about 5–6° of knee flexion over the static goniometer value, so 25–35° static corresponds to about 30–40° dynamic (Ferrer-Roca et al. 2012). That is the same 140–150° knee-extension target OpenVelo already uses. **The video takes precedence.** The inseam formulas are a sanity band: 109% of inseam put the knee outside 25–35° in 73% of riders (Peveler & Green, *J Strength Cond Res* 2011;25(3):629–633), 106–109% didn't guarantee 30–40° while riding (Ferrer-Roca 2012), and a systematic review calls these methods "not well established", recommending the knee-angle method instead (Bini, Hume & Croft, *Sports Med* 2011;41(6):463–476). Formulas also ignore shoe, cleat, pedal and saddle differences. The card flags a current height more than 10 mm outside the formula band, and a gap of more than 60 mm (usually a measuring mistake).
+
+**Leg-length cross-check.** When the scale didn't come from your inseam, the video's thigh + shank is compared with 1.02 × inseam; more than ±12% off suggests a wrong height or inseam, or a camera that isn't side-on.
+
+**Crank length.** Crank length barely changes power: in Martin & Spirduso (*Eur J Appl Physiol* 2001;84:413–418), maximal power varied under 4% from 120 to 220 mm, and 170 mm cranks were at most ~0.5% below the optimum (~20% of leg length, or 41% of tibia length). Small reductions lower hip and knee flexion with no loss of power (Reynolds et al., *Sports Biomech* 2025, doi:10.1080/14763141.2025.2511755). So OpenVelo suggests **shorter** cranks only for a clear reason: the closed hip angle or the knee bend at the top of the stroke is below its target, or you report front-of-hip pain. It never suggests longer cranks. The inseam rules of thumb (20% of leg length ≈ 0.204 × inseam, to Palm/Zinn's 0.216 × inseam) are shown as a cross-check only.
+
+The **crank length simulator** re-poses your measured leg on each shorter crank:
+
+1. Pedal path $P(\theta) = C + r'(f\sin\theta, -\cos\theta)$ around the fitted crank centre *C*.
+2. The ankle keeps its measured offset from the pedal at every crank angle (10° bins), so your ankling is preserved.
+3. The saddle (hip and shoulder) is raised by $r - r'$ along a 73° seat tube, so extension at the bottom is unchanged.
+4. The leg is solved as a two-link chain (thigh $L_1$, shank $L_2$) at every 5° of crank angle, giving the minimum knee angle and the most-closed hip angle (shoulder–hip–knee).
+5. Only the *change* from the model's own prediction at your current crank is applied to your measured angles.
+
+On typical geometry, 5 mm shorter opens the knee at the top of the stroke by about 1.5° and the hip by about 1°. The suggested size is the longest crank (smallest change, up to 15 mm) that brings the angles into range. If none does, it suggests about 10 mm shorter and says it may not be enough on its own.
+
+**Bar drop.** Hamstring flexibility predicts how much handlebar drop riders run (Holliday & Swart, *Sports Med Health Sci* 2021;3(2):93–100). There's no numeric threshold, so with limited flexibility and a positive drop the card adds a note, not a rule.
 
 ## Back & posture
 
@@ -264,12 +309,13 @@ Back roundness needs the MediaPipe engine (RTMPose has no segmentation). Baggy c
 
 - These are **2D side-view estimates**, not a medical assessment. Comfort and pain-free riding come first.
 - The two pose engines place joints slightly differently (RTMPose's knee extension can read several degrees lower than MediaPipe's on the same clip). Compare fits made with the same engine; the compare view warns when they differ.
-- Millimetre values are estimates that depend on the height you enter.
+- Millimetre values are estimates that depend on the height or inseam you enter. The crank simulator is a 2D geometric model and ignores how you'd adapt your pedalling.
 
 ## Command line
 
 ```bash
 python src/analyze_video.py -i assets/examples/videos/tes2.mp4 -p tri_tt --rider_height 170 -op output/fit.pdf
+python src/analyze_video.py -i assets/examples/videos/tes2.mp4 -p tri_tt --inseam 80 --saddle_height 700 -op output/fit.pdf
 python src/analyze_video.py -i assets/examples/videos/tes1.mp4 -p tri_tt -op output/tes1.pdf -ov output/tes1.mp4
 python src/analyze_image.py -i assets/examples/images/1.jpg -p road_endurance -op output/photo.pdf
 python scripts/build_demo.py      # rebuild the bundled sample report
@@ -287,6 +333,7 @@ src/
   engine.py                 Video/photo analysis pipeline and scoring
   pose_backends.py          MediaPipe and RTMPose adapters
   fit_profiles.py           Target ranges, personalisation, recommendations
+  bike_fit.py               Inseam & bike measurements: saddle-height formulas, absolute targets, crank simulator
   report.py · coach.py      PDF report and plain-language coach notes
   web/app.py                REST API: background jobs, saved fits, media, PDF
   web/static/               The studio UI (HTML, CSS, ES modules; no build step)
