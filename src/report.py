@@ -7,6 +7,7 @@ from fpdf.enums import XPos, YPos
 from PIL import Image
 
 from src import fit_profiles as fp
+from src import cleat as cleat_mod
 
 STATUS_TXT = {'ok': 'In range', 'watch': 'Borderline', 'fix': 'Adjust', 'na': 'n/a'}
 STATUS_RGB = {'ok': (22, 163, 74), 'watch': (217, 119, 6), 'fix': (220, 38, 38), 'na': (120, 120, 120)}
@@ -382,8 +383,25 @@ def _extended_section(pdf, result):
         rows.append(('Knee at bottom (180 deg crank)', f"{bio['knee_at_bdc']:.0f} deg",
                      f"ref. {band[0]:g}-{band[1]:g} deg, {et.get('knee_bdc_effort', 'low')} effort "
                      f"({fp.KNEE_BDC_SOURCE})"))
-    if _num(bio.get('kops_mm')):
-        rows.append((KOPS_LABEL, f"{bio['kops_mm']:+.0f} mm", '+ = knee ahead; reference only, not graded'))
+    kops, kops_ref = cleat_mod.kops_display(bio)
+    if _num(kops):
+        rows.append((KOPS_LABEL, f"{kops:+.0f} mm",
+                     '+ = knee ahead; reference only, not graded'
+                     + ('; vs found spindle' if kops_ref.startswith('found') else '')))
+    cl = bio.get('cleat')
+    cleat_note = ''
+    if cl:
+        if cl.get('accepted') and _num(cl.get('a')):
+            ci = cl.get('a_ci') or [None, None]
+            off = cl.get('offset_mm')
+            rows.append(('Pedal spindle (cleat fore-aft)', f"{100 * cl['a']:.0f}% heel-toe",
+                         (f"{off:+.0f} mm vs ball of foot; " if _num(off) else '')
+                         + (f"95% range {100 * ci[0]:.0f}-{100 * ci[1]:.0f}%; " if _num(ci[0]) and _num(ci[1]) else '')
+                         + f"{cl.get('confidence', '')} confidence"))
+            cleat_note = ' Pedal spindle: ' + (cl.get('interpretation') or '')
+        else:
+            rows.append(('Pedal spindle (cleat fore-aft)', '-', 'not located on this clip; ball of foot assumed'))
+            cleat_note = (' Pedal spindle: ' + (cl.get('reason') or '') + ' ' + cleat_mod.CONTEXT)
     if _num(bio.get('hip_sway_mm')):
         rows.append(('Hip sway (fore-aft)', f"{bio['hip_sway_mm']:.0f} mm", 'periodic part, per stroke'))
     drift = ext.get('drift') or {}
@@ -425,9 +443,11 @@ def _extended_section(pdf, result):
     pdf.set_text_color(110, 110, 110)
     pdf.multi_cell(0, 4.5, _latin(
         "These have no established targets for 2D video, so they don't change the fit or posture score. "
-        + KOPS_NOTE + " Neck vs back: head tilt from the hip-shoulder line (+ = head up). Consistency: robust trend from the first "
+        + (KOPS_NOTE if not kops_ref.startswith('found') else
+           KOPS_NOTE.replace('the estimated ball of the foot', 'the pedal spindle located from the foot path'))
+        + " Neck vs back: head tilt from the hip-shoulder line (+ = head up). Consistency: robust trend from the first "
         "to the last strokes, flagged only when beyond noise and over 3 deg (2 points of back roundness); a short "
-        "clip mostly shows settling in, so film the end of a long interval to see fatigue."),
+        "clip mostly shows settling in, so film the end of a long interval to see fatigue." + cleat_note),
         new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_text_color(0, 0, 0)
 

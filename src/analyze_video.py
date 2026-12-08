@@ -11,6 +11,7 @@ from src import fit_profiles as fp
 from src import report
 from src import coach
 from src import video_export
+from src import cleat
 
 
 def main():
@@ -75,9 +76,13 @@ def main():
 
     if result['biomech'].get('cadence_rpm'):
         print(f"   Cadence:                       {result['biomech']['cadence_rpm']:5.1f} rpm")
-    if result['biomech'].get('kops_mm') is not None:
-        print(f"   Knee vs pedal spindle at 3 o'clock: {result['biomech']['kops_mm']:+5.1f} mm "
-              "(reference only, not graded)")
+    kops, kops_ref = cleat.kops_display(result['biomech'])
+    if kops is not None:
+        print(f"   Knee vs pedal spindle at 3 o'clock: {kops:+5.1f} mm "
+              f"(vs {kops_ref}; reference only, not graded)")
+    cleat_txt = cleat.summary_line(result['biomech'].get('cleat'))
+    if cleat_txt:
+        print(f"   Pedal spindle (cleat):         {cleat_txt}")
     if result['biomech'].get('hip_rock_mm') is not None:
         print(f"   Hip Rock (vertical sway):      {result['biomech']['hip_rock_mm']:5.1f} mm")
     if result['biomech'].get('saddle_adj_mm') is not None:

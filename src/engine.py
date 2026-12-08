@@ -19,6 +19,7 @@ from src import kinematics as kin  # noqa: E402
 from src import posture  # noqa: E402
 from src import extended  # noqa: E402
 from src import bike_fit  # noqa: E402
+from src import cleat  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
@@ -479,6 +480,7 @@ def analyze_video(path, profile_key=fp.DEFAULT_PROFILE, progress_cb=None,
         'posture': post,
     }
     res['extended'] = _extended(kin_res, raw_frames, backend, post)
+    res['biomech']['cleat'] = _cleat(kin_res, crank_mm, backend, side_ratio)
     report(0.97, "Reading back shape", 'report')
     if post:
         res['snapshots']['posture'] = {'title': 'Back & posture analysis', 'angles': {},
@@ -497,6 +499,17 @@ def _extended(kin_res, raw_frames, backend, post):
     except Exception:  # pragma: no cover - defensive
         import logging
         logging.getLogger(__name__).exception("Extended metrics failed")
+        return None
+
+
+def _cleat(kin_res, crank_mm, backend, side_ratio):
+    """Cleat fore-aft / pedal-spindle search (src/cleat.py). Informational: a failure never fails the fit."""
+    synthetic_feet = backend == 'yolo-pose' and os.environ.get('OPENVELO_YOLO_MODEL') is None
+    try:
+        return cleat.compute(kin_res, crank_mm=crank_mm, synthetic_feet=synthetic_feet, side_overlap=side_ratio)
+    except Exception:  # pragma: no cover - defensive
+        import logging
+        logging.getLogger(__name__).exception("Cleat search failed")
         return None
 
 

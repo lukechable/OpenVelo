@@ -34,7 +34,7 @@ OpenVelo is an independent open-source project and is not affiliated with MyVelo
 - **A ranked adjustment plan.** Saddle height is given in millimetres when your height is known. A **saddle-height simulator** lets you preview the effect of each change.
 - **Your bike, in absolute numbers.** Add your inseam and current saddle height (in the onboarding chat, or later on the fit report) and the plan says "set it to 742 mm", not just "raise ~8 mm". A saddle height check compares the video's target with the classic inseam formulas (LeMond, Hamley & Thomas 109%, Ferrer-Roca), and a **crank length simulator** predicts how shorter cranks would open your knee and hip at the top of the stroke. See [Saddle height, inseam and crank length](#saddle-height-inseam-and-crank-length).
 - **Interactive report.** Your video plays with the skeleton, joint angles, crank, a tracked pedal box and your back contour (green, amber or red by roundness) drawn on top. The pedal-stroke chart and the posture charts are synced to playback.
-- **More measurements.** Ankle angle and heel drop at 3 o'clock and at the bottom of the stroke, neck angle against your back, wrist bend, hip sway, stroke-to-stroke cadence variation, crank-speed smoothness, and a consistency check that shows whether your knee, hip, torso or back changed over the clip. They're informational: none of them changes your score. See [More measurements](#11-more-measurements-informational).
+- **More measurements.** Ankle angle and heel drop at 3 o'clock and at the bottom of the stroke, neck angle against your back, wrist bend, hip sway, stroke-to-stroke cadence variation, crank-speed smoothness, and a consistency check that shows whether your knee, hip, torso or back changed over the clip. They're informational: none of them changes your score. See [More measurements](#11-more-measurements-informational). When the foot tracking is clean enough, the Pedalling card also estimates where your **pedal spindle (cleat)** sits along your shoe. See [Cleat fore-aft](#12-cleat-fore-aft-pedal-spindle-search-informational).
 - **Back & posture charts.** Hip and shoulder vertical displacement, a back roundness map, the average back shape of every pedal stroke, and stroke timing (average, fastest, slowest). Click a chart to jump the video there. All of it is in the PDF too.
 - **Analysis video export.** One click on **Export video** renders a side-by-side MP4: your ride with skeleton, back contour and pedal box, next to a live panel that fills in as you pedal (displacement, roundness map, back shape per stroke, stroke timing and a per-stroke back verdict). Ready to share or send to a coach.
 - **Front-view analysis.** Film from in front of (or behind) the bike to see knee tracking, left/right symmetry, pelvic rock and tilt, and sway, with a classic knee-trace chart. See [Front-view analysis](#front-view-analysis).
@@ -136,7 +136,7 @@ where *A* and *B* are the two limb tracks under each labelling, distances are me
 
 ### 4. Crank geometry and crank angle
 
-The pedal spindle is approximated by the ball of the foot, $\mathbf b = \mathbf{heel} + 0.72(\mathbf{toe} - \mathbf{heel})$, which traces the crank circle. The circle $(c_x, c_y, r)$ is fitted robustly:
+The pedal spindle is approximated by the ball of the foot, $\mathbf b = \mathbf{heel} + 0.72(\mathbf{toe} - \mathbf{heel})$, which traces the crank circle. (OpenVelo also searches the shoe for the true spindle; see [Cleat fore-aft](#12-cleat-fore-aft-pedal-spindle-search-informational). The crank angle always uses this ball point.) The circle $(c_x, c_y, r)$ is fitted robustly:
 
 1. **Seed:** the better (lower median residual) of the algebraic Kåsa fit and a median seed. The median seed takes the coordinate-wise median as the centre and the median distance as the radius, and a full pedal circle can't be dragged by a few wild points.
 2. **Trim:** points with residual $\lvert d_i - r \rvert > 3 \cdot \text{MAD}$ are dropped and the seed is re-fitted.
@@ -197,7 +197,7 @@ The scale (mm per pixel) comes from, in order of preference:
 With a scale available:
 
 - **Saddle height change.** The leg is treated as a two-link chain (law of cosines): hip–ankle reach is $d(\theta_k) = \sqrt{L_1^2 + L_2^2 - 2L_1L_2\cos\theta_k}$, so $\Delta_{\text{saddle}} = \big(d(\theta_{\text{target}}) - d(\theta_{\text{measured}})\big)\cdot s$. The target is 1.5° inside the nearest edge of your range, and a single change is capped at 15 mm. The in-app simulator inverts the same relation.
-- **Knee vs pedal spindle at 3 o'clock** (reference only) is the horizontal offset from the knee joint centre to the ball of the foot at θ = 90°, read from its own harmonic model. It is not the classic KOPS plumb line from the tibial tuberosity, and KOPS has no biomechanical basis ([Bontrager](https://www.sheldonbrown.com/kops.html); Holliday & Swart 2021 class it as anecdotal), so it is never graded or used for advice.
+- **Knee vs pedal spindle at 3 o'clock** (reference only) is the horizontal offset from the knee joint centre to the ball of the foot at θ = 90°, read from its own harmonic model. When the [spindle search](#12-cleat-fore-aft-pedal-spindle-search-informational) is accepted, the studio, PDF and CLI show it against the found spindle instead (`biomech.cleat.kops_mm`; `biomech.kops_mm` keeps the ball-of-foot value). It is not the classic KOPS plumb line from the tibial tuberosity, and KOPS has no biomechanical basis ([Bontrager](https://www.sheldonbrown.com/kops.html); Holliday & Swart 2021 class it as anecdotal), so it is never graded or used for advice.
 - **Hip rock** is the peak-to-peak of the *periodic* part of hip height (from a harmonic fit, so noise isn't counted as rocking).
 
 ### 9. Personalised targets and score
@@ -253,6 +253,72 @@ These come from data the pipeline already has (implemented in [`src/extended.py`
 - **Ankle and heel drop** are hidden for the Ultralytics engine without custom foot weights, because its foot is synthesised from the shank.
 
 Fits saved before these measurements still open. In the studio, their ankle and heel values are read from the stored stroke curves (the PDF shows them only for new fits); analyse the video again to add the rest.
+
+### 12. Cleat fore-aft: pedal-spindle search (informational)
+
+The 0.72 ball-of-foot point is a convention. The pedal spindle is wherever the cleat puts it, and it is the one point fixed in the shoe that moves on a true circle around the bottom bracket: any other shoe point adds the foot's rotation (ankling) to the crank circle. [`src/cleat.py`](src/cleat.py) searches the shoe for that point.
+
+**Foot frame.** Per frame, $\mathbf v = \mathbf{toe} - \mathbf{heel}$, $L = \lVert\mathbf v\rVert$, $\mathbf u = \mathbf v / L$, and $\mathbf n = f\,(-u_y, u_x)$ with *f* = ±1 for a rider facing right or left. With image *y* pointing down, **n** is the sole normal: straight down for a level foot, whichever way the rider faces, and it turns with the foot. Candidates are
+
+$$
+\mathbf P(a, b) = \mathbf{heel} + a\,\mathbf v + b\,L\,\mathbf n, \qquad a \in [0.40, 0.90],\; b \in [0, 0.15].
+$$
+
+**Score.** Each candidate path gets the same robust circle fit as §4. Its score is the normalised geometric residual $\text{rms}/r$, with each frame's squared residual capped at $(3\sigma_0)^2$, where $\sigma_0$ is the robust residual scale of the default (0.72, 0) path. One shared cap keeps candidates comparable and stops a few mis-tracked frames from steering the search. When the millimetre scale comes from height or inseam, and so is independent of the crank circle, a small crank-length term is added: $0.1 \cdot \max(0, \lvert r s - \text{crank}\rvert/\text{crank} - 0.05)$. It has a 5% dead zone, because body-proportion scales are only good to about 5%. The search runs on a coarse grid (0.05 × 0.025), then on a fine local grid (0.01 × 0.005).
+
+**Uncertainty.** The 95% range of *a* combines two sources:
+
+- **Strokes.** Whole strokes are resampled (B = 40), and *a* is re-optimised at *b*\*.
+- **Camera angle.** The search is repeated with the foot's horizontal coordinates stretched and squashed by 3% about the crank centre, which is roughly a camera 14° off square.
+
+The camera term matters. A slightly oblique camera turns the crank circle into an ellipse, and an off-spindle point with once-per-revolution ankling also traces an ellipse, so the two trade off. On a synthetic rider with the spindle at 0.62, a 3% squash moved the answer to 0.66. For the same reason, the crank-speed ellipse normalisation (§11) is **not** applied per candidate: it would absorb the very distortion that locates the spindle.
+
+**Why it is hard.** A point a distance *D* off the spindle swings around it only as the foot pitches, so the signal is *D* × the ankling angle. For a point 10% of foot length off, with 20° of ankling, that's under 2 px on a 100 px shoe. Keypoint noise also biases the search: a candidate's jitter is $(1-a)^2\sigma_\text{heel}^2 + a^2\sigma_\text{toe}^2$, so the noisier landmark pushes *a* toward the other one.
+
+**Gates** (heuristics, tuned on synthetic riders and the bundled clips). No spindle is reported unless all of these pass:
+
+| Gate | Threshold | Why |
+| --- | --- | --- |
+| Frame rate | ≥ 24 fps | Fewer than ~16 frames per stroke at 90 rpm; shoe keypoint lag dominates |
+| Clip | ≥ 8 whole strokes; heel and toe tracked in ≥ 70% of frames | Enough strokes to bootstrap |
+| Foot length stability | robust CV of heel–toe length ≤ 10% | A shoe doesn't change length; bigger swings mean a sliding keypoint |
+| Ankling | foot pitch range ≥ 10° | Without ankling, every shoe point traces the same circle |
+| Side-on | shoulder overlap ≤ 0.35 (the §10 check) | An angled view can mimic a cleat offset |
+| Pedal path shape | default path ellipse axis ratio ≥ 0.90 | A clearly oval path means the camera isn't square |
+| Residual | best rms/*r* ≤ 5% | Synthetic riders with 3 px jitter on a 60 px crank sit at 2.5% |
+| Improvement | ≥ 15% better than (0.72, 0) | Otherwise the ball-of-foot estimate stands |
+| Range | *a*\* not at 0.40 or 0.90; 95% range ≤ 0.12 wide | Edge answers and unstable answers aren't trusted |
+
+Confidence is **high** when the 95% range is at most 0.08 wide and the improvement is at least 30%, otherwise **moderate**. On synthetic riders (1.5 px jitter, 22° ankling, both facings), a spindle at (0.62, 0.08) is recovered within 0.01 in *a* and 0.01 in *b*, and (0.55, 0.12) likewise. A spindle at the default 0.72 is correctly not reported as a change. 6 px jitter, 4 s clips, 15 fps and 2° of ankling are all rejected. A 2–3% squashed camera either gets rejected or gets a range that contains the truth.
+
+**Output** (`biomech.cleat`):
+
+- **Position.** `a`, `b` and `a_ci`.
+- **`offset_mm`.** The spindle minus the ball-of-foot estimate along the foot (+ = toward the toe), plus `below_sole_mm`, when a scale exists.
+- **Status.** `accepted`, `confidence` and `reason`.
+- **`interpretation`.** Plain language: where the spindle sits as a percentage of heel-to-toe-tip length. Bands: around 67–77% is "close to the traditional ball-of-foot position"; 60–67% is "toward the mid-foot"; 60% or less is "mid-foot (arch)"; 77% or more is "ahead".
+- **`diagnostics`.** The best guess and every gate value. It's kept for transparency and never displayed.
+
+When a result is rejected, `a`, `b` and `offset_mm` are empty and the studio shows why.
+
+**Evidence and why it isn't graded.**
+
+- **Convention.** The traditional convention puts the spindle under the ball of the foot.
+- **Paton 2009.** Moving the cleat from the ball of the foot to the arch lowered oxygen use by 2.4% at 60% of peak power, with no change in time-trial performance ([Paton 2009](https://pubmed.ncbi.nlm.nih.gov/20029102/)).
+- **Keypoint accuracy.** The foot points are MediaPipe's least accurate ([Bini et al., 2023](https://link.springer.com/article/10.1007/s11332-023-01075-7)).
+- **Not graded.** The value is informational and never changes the score or the plan.
+- **Shoe, not foot.** MediaPipe's heel and toe points sit on the shoe, so the percentage is of shoe length.
+
+**Crank angle and existing metrics are unchanged.** The crank angle keeps the 0.72 ball point even when a spindle is accepted. The ball and the spindle are a fixed distance apart in the shoe, so their crank angles differ only by an ankling wobble (up to ~3° on the synthetic rider above). Re-modelling with the true spindle's angle changed knee extension, knee bend and closed hip by under 0.02° and knee scatter by under 1%: not a measurable improvement. On the bundled clips, every metric is identical before and after this feature (Δ = 0.000°):
+
+| Clip | Result | Main reason |
+| --- | --- | --- |
+| testvideo1 | Not located | Foot points wobble 15% of the crank radius off a circle; best point only 9% better than the ball, at the toe end of the range |
+| testvideo2 | Not located | Heel–toe length varies 16% (sliding foot keypoints) |
+| tes1 | Not located | 16% wobble; 6% improvement; oval path (axis ratio 0.77) |
+| tes2 | Not located | 10% wobble; 5% improvement; range 78–90% of foot length |
+
+On these clips, the residual falls steadily from heel to toe: the heel point is the noisier one, so the best "spindle" drifts to the toe tip. To give the search a chance, film at 60 fps if you can, side-on and close enough that the shoe is at least ~150 px long, in good light, with the near-side heel visible through the whole stroke.
 
 ## Saddle height, inseam and crank length
 
@@ -440,6 +506,7 @@ src/
   frontal.py                Front/rear-view analysis: knee paths, symmetry, pelvis, sway
   posture.py                Back contour from the silhouette, roundness, posture checks
   extended.py               More measurements: ankle, heel drop, neck, wrist, smoothness, drift
+  cleat.py                  Cleat fore-aft: pedal-spindle search from the foot landmarks
   video_export.py           Side-by-side analysis video (ride + live posture panel)
   engine.py                 Video/photo analysis pipeline and scoring
   pose_backends.py          MediaPipe and RTMPose adapters

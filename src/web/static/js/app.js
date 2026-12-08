@@ -10,6 +10,7 @@ import { openLive, initLive, closeLive } from "./live.js";
 import { logoAnim, loaderBlock } from "./logo.js";
 import { createIntake } from "./intake.js";
 import { renderExtended } from "./extended.js";
+import { cleatTile, cleatNotes, kopsValue } from "./cleat.js";
 import { isFront, renderChecks, renderFindings, renderSummary, frontReadouts, renderKneeTrace, compareRows } from "./front.js";
 import { renderBikeCard } from "./bikefit.js";
 
@@ -641,14 +642,16 @@ function renderSide(d) {
     sub != null ? h("div", { class: "readout-sub" }, sub) : "");
   const et = d.effort_targets || {};
   const bdcBand = et.knee_bdc || [137, 147];
+  const kops = kopsValue(b);
   $("#biomech").replaceChildren(
     kv("Cadence", b.cadence_rpm ? `${num0(b.cadence_rpm)} rpm` : "–"),
     kv("Strokes modelled", num0(b.cycles_detected)),
     kv("Ankle range", deg(b.ankle_range, 0)),
     kv("Hip rock", mm(b.hip_rock_mm)),
-    kv("Knee vs pedal spindle at 3 o'clock", mm(b.kops_mm, true), "Reference only, not graded", "readout-label-wrap"),
+    kv("Knee vs pedal spindle at 3 o'clock", mm(kops.mm, true), "Reference only, not graded", "readout-label-wrap"),
     kv("Knee at bottom (180°)", deg(b.knee_at_bdc), b.knee_at_bdc != null ? `Reference ${bdcBand[0]}–${bdcBand[1]}° at ${et.knee_bdc_effort === "high" ? "high" : "low"} effort` : null),
-    kv("Hip sway (fore–aft)", mm(b.hip_sway_mm)));
+    kv("Hip sway (fore–aft)", mm(b.hip_sway_mm)),
+    ...cleatTile(b, kv));
   if (d.mode === "video") {
     $("#biomech").append(
       h("p", { class: "t-caption", style: "grid-column: 1 / -1" },
@@ -656,7 +659,8 @@ function renderSide(d) {
       h("p", { class: "t-caption", style: "grid-column: 1 / -1" },
         `Knee at bottom: your knee angle with the crank at 6 o'clock. For context only: riders sit around ${bdcBand[0]}–${bdcBand[1]}° there at ${et.knee_bdc_effort === "high" ? "high" : "low to moderate"} effort (${et.knee_bdc_source || "Swart & Holliday 2019"}). Your graded target is peak knee extension.`),
       h("p", { class: "t-caption", style: "grid-column: 1 / -1" },
-        "Knee vs pedal spindle: knee joint centre against the estimated ball of the foot at 3 o'clock (+ = knee ahead). It isn't the classic KOPS plumb line from the tibial tuberosity, and KOPS itself has no biomechanical basis (Bontrager; Holliday & Swart 2021), so it is never graded or used for advice."));
+        `Knee vs pedal spindle: knee joint centre against ${kops.found ? "the pedal spindle located from your foot's path" : "the estimated ball of the foot"} at 3 o'clock (+ = knee ahead). It isn't the classic KOPS plumb line from the tibial tuberosity, and KOPS itself has no biomechanical basis (Bontrager; Holliday & Swart 2021), so it is never graded or used for advice.`),
+      ...cleatNotes(b));
   }
 
   renderExtended($("#extended-card"), d);
